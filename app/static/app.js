@@ -1,8 +1,17 @@
 const state = { view: 'sources', page: 1, sourceTotal: 0, sources: [], selected: new Set(), rules: [], publication: null, overview: null, importConfig: null, preview: null, loadId: 0 };
 let importRevision = 0;
+let importItems = [];
+let importSelected = new Set();
+let importLiveSelected = new Set();
+let liveSources = [];
+let linkLoadId = 0;
+let renderedLinkRows = '';
+let importLinkLoadId = 0;
 const element = (id) => document.getElementById(id);
 const escapeHtml = (value) => String(value ?? '').replace(/[&<>"']/g, (character) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[character]));
 const labels = { sources: ['影视源库', 'SOURCE LIBRARY', '你的影视源，一处管理。', '整理、检测、发布。让电视端只需要一个配置地址。'], rules: ['广告规则', 'AD RULE WORKSPACE', '先看清命中，再决定过滤。', '每条规则绑定一个源，保留可解释、可回退的处理边界。'], publication: ['配置发布', 'CONFIGURATION RELEASES', '让配置更新，有迹可循。', '草稿与发布分离。维护源库时，不打扰正在看电视的人。'], events: ['操作记录', 'ACTIVITY LOG', '每一次维护，都有记录。', '查看源变更、发布版本和广告规则预览记录。'] };
+labels.live = ['直播源库', 'IPTV LIBRARY', '管理 IPTV 直播源', '添加 M3U、M3U8、TXT 频道清单，或从 TVBox 订阅勾选直播源。'];
+labels.links = ['接口源库', 'SUBSCRIPTION LIBRARY', '收藏和检查订阅地址', '通过检测的地址会出现在导入选项中，失败的地址留在这里。'];
 let toastTimer;
 let scanDialogId = 0;
 const sourceTypeSelect = element('source-form').elements.type;
@@ -66,9 +75,10 @@ async function refreshMeta() {
   state.overview = overview;
   state.publication = publication;
   element('nav-count').textContent = overview.total;
+  element('nav-live-count').textContent = overview.live_total;
   element('source-total').textContent = overview.total;
   element('enabled-total').textContent = overview.enabled;
-  element('draft-label').textContent = `${overview.enabled} 个启用源`;
+  element('draft-label').textContent = `${overview.enabled} 个影视源 · ${overview.live_enabled} 组直播`;
   element('active-label').textContent = publication.active ? `已发布 · v${publication.active}` : '尚未发布';
   const previousGroup = element('group-filter').value;
   element('group-filter').innerHTML = '<option value="">全部分组</option>' + overview.groups.map((group) => `<option value="${escapeHtml(group)}">${escapeHtml(group)}</option>`).join('');
@@ -127,7 +137,7 @@ async function loadRules() {
 function renderPublications() {
   const publication = state.publication;
   element('versions-empty').hidden = publication.versions.length > 0;
-  element('version-rows').innerHTML = publication.versions.map((version) => `<tr><td><strong>v${version.id}</strong></td><td>${escapeHtml(localTime(version.created_at))}</td><td>${version.count} 个源</td><td><span class="badge ${version.id === publication.active ? '' : 'off'}">${version.id === publication.active ? '当前版本' : '历史版本'}</span></td><td>${version.id === publication.active ? '—' : `<button class="text-button" data-action="restore" data-id="${version.id}">恢复此版本</button>`}</td></tr>`).join('');
+  element('version-rows').innerHTML = publication.versions.map((version) => `<tr><td><strong>v${version.id}</strong></td><td>${escapeHtml(localTime(version.created_at))}</td><td>${version.count} 个影视源 · ${version.live_count} 组直播</td><td><span class="badge ${version.id === publication.active ? '' : 'off'}">${version.id === publication.active ? '当前版本' : '历史版本'}</span></td><td>${version.id === publication.active ? '—' : `<button class="text-button" data-action="restore" data-id="${version.id}">恢复此版本</button>`}</td></tr>`).join('');
 }
 
 function renderEvents() {
@@ -147,9 +157,97 @@ async function switchView(view) {
   action.hidden = view === 'events';
   action.dataset.action = view === 'publication' ? 'publish' : view === 'rules' ? 'go-sources' : 'add-source';
   action.textContent = view === 'publication' ? '↗ 发布当前配置' : view === 'rules' ? '前往源库创建规则' : '＋ 添加影视源';
+  if (view === 'live') {
+    action.dataset.action = 'add-live';
+    action.textContent = '＋ 添加直播源';
+  }
+  if (view === 'links') {
+    action.dataset.action = 'add-link';
+    action.textContent = '＋ 添加接口地址';
+  }
   await refreshMeta();
   if (view === 'sources') await loadSources();
+  if (view === 'live') await loadLiveSources();
   if (view === 'rules') await loadRules();
+  if (view === 'links') await loadSubscriptionLinks();
+}
+
+async function loadSubscriptionLinks() {
+  const loadId = ++linkLoadId;
+  const links = await api('/api/subscription-links');
+  if (loadId !== linkLoadId || state.view !== 'links') return;
+  const count = (status) => links.filter((link) => link.status === status).length;
+  element('link-summary').textContent = `可导入 ${count('ready')} · 待检测 ${count('pending')} · 未通过 ${count('failed')}`;
+  element('link-table').hidden = !links.length;
+  element('link-empty').hidden = Boolean(links.length);
+  const rows = links.map(({ id, name, url, status, detail, checked_at: checkedAt }) => {
+    const label = { ready: '可导入', pending: '等待检测', failed: '未通过' }[status];
+    return `<tr><td><strong>${escapeHtml(name || safeHost(url))}</strong><span class="live-url muted" title="${escapeHtml(url)}">${escapeHtml(url)}</span></td><td><span class="badge ${status === 'ready' ? '' : 'off'}">${label}</span>${detail && status === 'failed' ? `<small class="muted link-detail">${escapeHtml(detail)}</small>` : ''}</td><td>${checkedAt ? escapeHtml(localTime(checkedAt)) : '—'}</td><td><button class="text-button" data-action="check-link" data-id="${id}" ${status === 'pending' ? 'disabled' : ''}>重新检测</button> <button class="text-button danger" data-action="delete-link" data-id="${id}">删除</button></td></tr>`;
+  }).join('');
+  if (renderedLinkRows === rows) return;
+  renderedLinkRows = rows;
+  const tableBody = element('link-rows');
+  const focused = tableBody.contains(document.activeElement) ? document.activeElement.dataset : null;
+  tableBody.innerHTML = rows;
+  if (focused) {
+    Array.from(tableBody.querySelectorAll('button')).find((button) => button.dataset.action === focused.action && button.dataset.id === focused.id)?.focus();
+  }
+}
+
+function closeImportLinks() {
+  importLinkLoadId += 1;
+  element('import-link-options').hidden = true;
+  element('import-link-toggle').setAttribute('aria-expanded', 'false');
+}
+
+async function toggleImportLinks() {
+  const panel = element('import-link-options');
+  if (!panel.hidden) { closeImportLinks(); return; }
+  const loadId = ++importLinkLoadId;
+  panel.hidden = false;
+  element('import-link-toggle').setAttribute('aria-expanded', 'true');
+  panel.innerHTML = '<p class="muted" role="status">正在读取可用地址…</p>';
+  try {
+    const links = await api('/api/subscription-links?ready=true');
+    if (loadId !== importLinkLoadId || !element('import-dialog').open) return;
+    panel.innerHTML = links.map(({ name, url }, index) => `<button type="button" data-link-index="${index}"><strong>${escapeHtml(name || safeHost(url))}</strong><small>${escapeHtml(url)}</small></button>`).join('') || '<p class="muted">暂无可用地址，仍可手动输入。</p>';
+    panel.querySelectorAll('button').forEach((button) => {
+      button.addEventListener('click', () => {
+        element('import-url').value = links[Number(button.dataset.linkIndex)].url;
+        resetImportPreview(); closeImportLinks(); element('import-url').focus();
+      });
+    });
+  } catch (error) {
+    if (loadId !== importLinkLoadId) return;
+    panel.innerHTML = `<p class="danger" role="status">${escapeHtml(error.message)}</p>`;
+  }
+}
+
+const liveText = (value) => typeof value === 'string' ? value : '';
+
+async function loadLiveSources() {
+  liveSources = await api('/api/live-sources');
+  element('live-summary').textContent = `${liveSources.length} 组直播 · ${liveSources.filter((source) => source.enabled).length} 组启用`;
+  element('live-table').hidden = !liveSources.length;
+  element('live-empty').hidden = Boolean(liveSources.length);
+  element('live-rows').innerHTML = liveSources.map(({ id, entry, enabled }) => {
+    const url = escapeHtml(liveText(entry.url));
+    return `<tr><td><strong>${escapeHtml(liveText(entry.name) || `直播组 #${id}`)}</strong></td><td><span class="live-url" title="${url}">${url || '—'}</span></td><td><span class="badge ${enabled ? '' : 'off'}">${enabled ? '已启用' : '已停用'}</span></td><td><button class="text-button" data-action="edit-live" data-id="${id}">编辑</button> <button class="text-button" data-action="toggle-live" data-id="${id}">${enabled ? '停用' : '启用'}</button> <button class="text-button danger" data-action="delete-live" data-id="${id}">删除</button></td></tr>`;
+  }).join('');
+}
+
+function liveDialog(source = null) {
+  const form = element('live-form');
+  form.reset();
+  form.dataset.id = source?.id ?? '';
+  ['name', 'url'].forEach((field) => {
+    form.elements[field].value = liveText(source?.entry[field]);
+    form.elements[field].required = !source || Boolean(form.elements[field].value);
+  });
+  form.elements.enabled.checked = source?.enabled ?? true;
+  element('live-dialog-title').textContent = source ? '编辑直播源' : '添加直播源';
+  element('live-dialog-help').textContent = source ? '只修改页面上的字段，原有直播配置的其他参数会保留。' : '填写 M3U、M3U8 或 TXT 频道清单的 HTTP(S) 地址。';
+  element('live-dialog').showModal();
 }
 
 function sourceDialog(source = null) {
@@ -169,7 +267,29 @@ function sourceDialog(source = null) {
 }
 
 async function action(name, id) {
+  if (name === 'add-link') {
+    element('link-form').reset(); element('link-dialog').showModal();
+  }
+  if (name === 'check-link') {
+    await post(`/api/subscription-links/${id}/check`);
+    await loadSubscriptionLinks(); notify('已安排重新检测');
+  }
+  if (name === 'delete-link' && confirm('删除这个收藏地址？已导入的源和已发布订阅不受影响。')) {
+    await api(`/api/subscription-links/${id}`, { method: 'DELETE' });
+    await loadSubscriptionLinks(); notify('地址已删除');
+  }
   const source = state.sources.find((item) => item.id === id);
+  const live = liveSources.find((item) => item.id === id);
+  if (name === 'add-live') liveDialog();
+  if (name === 'edit-live' && live) liveDialog(live);
+  if (name === 'toggle-live' && live) {
+    await api(`/api/live-sources/${id}`, { method: 'PATCH', body: JSON.stringify({ enabled: !live.enabled }) });
+    await refreshMeta(); await loadLiveSources(); notify('直播源状态已保存，重新发布后生效');
+  }
+  if (name === 'delete-live' && live && confirm('删除这组直播源？重新发布后电视端才会更新。')) {
+    await api(`/api/live-sources/${id}`, { method: 'DELETE' });
+    await refreshMeta(); await loadLiveSources(); notify('直播源已删除，重新发布后生效');
+  }
   if (name === 'add-source') sourceDialog();
   if (name === 'edit-source') sourceDialog(source);
   if (name === 'go-sources') await switchView('sources');
@@ -202,9 +322,18 @@ async function action(name, id) {
     await post('/api/sources/batch', { ids: [...state.selected], enabled: name === 'batch-enable' });
     await refreshMeta(); await loadSources(); notify('批量更新已保存，重新发布后生效');
   }
-  if (name === 'publish' && confirm(`将当前 ${state.overview.enabled} 个启用源发布为新版本？${state.overview.enabled === 0 ? '当前为空配置，电视端将没有影视源。' : ''}`)) {
+  if (name === 'batch-delete') {
+    const ids = [...state.selected];
+    if (!ids.length || !confirm(`删除所选的 ${ids.length} 个影视源？关联的广告规则也会删除。已发布订阅不受影响，需重新发布。`)) return;
+    const result = await post('/api/sources/batch-delete', { ids });
+    await refreshMeta(); await loadSources(); notify(`已删除 ${result.deleted} 个影视源；重新发布后电视端才会更新`);
+  }
+  if (name === 'publish') {
+    const { enabled, live_enabled: liveEnabled } = state.overview;
+    const warning = enabled || liveEnabled ? '' : '当前没有启用的影视源或直播源。';
+    if (!confirm(`将 ${enabled} 个影视源和 ${liveEnabled} 组直播发布为新版本？${warning}`)) return;
     const result = await post('/api/publication');
-    await refreshMeta(); notify(`已发布 v${result.version}，包含 ${result.count} 个源`);
+    await refreshMeta(); notify(`已发布 v${result.version}：${result.count} 个影视源，${result.live_count} 组直播`);
   }
   if (name === 'copy-feed') {
     if (!state.publication.active) { notify('请先发布一次配置，再复制订阅地址'); return; }
@@ -219,11 +348,18 @@ async function action(name, id) {
     await post(`/api/publication/${id}/restore`); await refreshMeta(); notify(`已恢复发布版本 v${id}`);
   }
   if (name === 'import') {
-    element('import-form').reset(); resetImportPreview(); element('import-dialog').showModal();
+    element('import-form').reset(); resetImportPreview(); closeImportLinks(); element('import-dialog').showModal();
   }
   if (name === 'apply-import' && state.importConfig) {
-    const result = await post('/api/import', { config: state.importConfig, apply: true });
-    element('import-dialog').close(); state.page = 1; await refreshMeta(); await loadSources(); notify(`导入完成：新增 ${result.created}，覆盖 ${result.updated}；尚未发布`);
+    const result = await post('/api/import', {
+      config: state.importConfig, apply: true, selected_indices: [...importSelected],
+      selected_live_indices: [...importLiveSelected],
+      include_globals: element('import-globals')?.checked ?? false,
+    });
+    element('import-dialog').close(); resetImportPreview(); state.page = 1;
+    await refreshMeta();
+    if (state.view === 'live') await loadLiveSources(); else await loadSources();
+    notify(`已导入 ${result.created + result.updated} 个影视源、${result.live_count} 组直播；尚未发布`);
   }
   if (name === 'add-rule') {
     const form = element('rule-form'); form.reset(); form.elements.source_id.value = id;
@@ -271,6 +407,7 @@ document.addEventListener('click', async (event) => {
   finally {
     if (target.id === 'previous-page') target.disabled = state.page <= 1;
     else if (target.id === 'next-page') target.disabled = state.page * 25 >= state.sourceTotal;
+    else if (target.id === 'apply-import') updateImportSelection();
     else target.disabled = false;
   }
 });
@@ -302,11 +439,59 @@ onSubmit('source-form', async (form) => {
   element('source-dialog').close(); await refreshMeta(); await loadSources(); notify('影视源已保存，发布后同步到电视端配置');
 });
 
+onSubmit('link-form', async (form) => {
+  await post('/api/subscription-links', Object.fromEntries(new FormData(form)));
+  element('link-dialog').close(); await loadSubscriptionLinks(); notify('地址已保存，后台会自动检测');
+});
+
+onSubmit('live-form', async (form) => {
+  const id = form.dataset.id;
+  const original = liveSources.find((source) => source.id === Number(id));
+  const values = { enabled: form.elements.enabled.checked };
+  for (const field of ['name', 'url']) {
+    const value = form.elements[field].value;
+    if (!original || value !== liveText(original.entry[field])) values[field] = value;
+  }
+  await api(id ? `/api/live-sources/${id}` : '/api/live-sources', { method: id ? 'PATCH' : 'POST', body: JSON.stringify(values) });
+  element('live-dialog').close(); await refreshMeta(); await loadLiveSources(); notify('直播源已保存，重新发布后生效');
+});
+
 function resetImportPreview() {
   importRevision += 1;
   state.importConfig = null;
-  element('apply-import').disabled = true;
+  importItems = [];
+  importSelected = new Set();
+  importLiveSelected = new Set();
   element('import-result').hidden = true;
+  element('import-result').replaceChildren();
+  updateImportSelection();
+}
+
+function visibleImportItems() {
+  const query = element('import-search').value.trim().toLowerCase();
+  return importItems.filter(({ key, name }) => `${name} ${key}`.toLowerCase().includes(query));
+}
+
+function updateImportSelection() {
+  const button = element('apply-import');
+  const includeGlobals = element('import-globals')?.checked ?? false;
+  const total = importSelected.size + importLiveSelected.size;
+  button.disabled = !state.importConfig || (!total && !includeGlobals);
+  button.textContent = total ? `导入所选 ${total} 项` : includeGlobals ? '导入全局配置' : '导入所选';
+  const count = element('import-count');
+  if (count) count.textContent = `已选 ${importSelected.size} / ${importItems.length}`;
+  const liveCount = element('import-live-count');
+  if (liveCount) liveCount.textContent = `已选 ${importLiveSelected.size} / ${element('import-live-items').children.length}`;
+  const globals = element('import-global-details');
+  if (globals) globals.hidden = !includeGlobals;
+}
+
+function renderImportItems() {
+  const items = visibleImportItems();
+  const types = { 0: 'XML', 1: 'JSON', 3: '插件' };
+  element('import-items').innerHTML = items.map((item) => `<label class="import-item"><input type="checkbox" data-import-index="${item.index}" ${importSelected.has(item.index) ? 'checked' : ''}><span><strong>${escapeHtml(item.name)}</strong><small>${escapeHtml(item.key)} · ${types[item.type]}</small></span><span class="${item.overwrite ? 'import-overwrite' : 'muted'}">${item.overwrite ? '覆盖' : '新增'}</span></label>`).join('') || '<p class="muted">没有匹配的影视源</p>';
+  element('import-select-visible').disabled = !items.length;
+  updateImportSelection();
 }
 
 onSubmit('import-form', async () => {
@@ -326,13 +511,54 @@ onSubmit('import-form', async () => {
     result = await post('/api/import', { config });
   }
   if (revision !== importRevision || !element('import-dialog').open) return;
+  state.importConfig = config;
+  importItems = result.items;
+  importSelected = new Set(state.view === 'live' ? [] : importItems.map((item) => item.index));
+  importLiveSelected = new Set(result.live_items.map((item) => item.index));
   const fields = (names) => names.length ? names.map((name) => `<code>${escapeHtml(name)}</code>`).join(' ') : '无';
   const globals = result.global_fields === null
-    ? '<p>继续使用现有全局配置。</p>'
-    : `<p>替换全局配置：${fields(result.global_fields)}</p>${result.removed_global_fields.length ? `<p class="danger">将移除：${fields(result.removed_global_fields)}</p>` : ''}`;
+    ? ''
+    : `<label class="import-global"><input id="import-globals" type="checkbox"> 同时替换全局配置</label><div id="import-global-details" hidden><p>替换为：${fields(result.global_fields)}</p>${result.removed_global_fields.length ? `<p class="danger">将移除：${fields(result.removed_global_fields)}</p>` : ''}</div>`;
+  const livePicker = result.live_items.length ? `<div class="import-picker"><strong>直播源 · ${result.live_created} 组新增 · ${result.live_updated} 组覆盖</strong><div class="import-picker-actions"><span id="import-live-count" aria-live="polite"></span><button type="button" class="text-button" id="import-live-all">全选直播</button><button type="button" class="text-button" id="import-live-clear">取消全选</button></div><div id="import-live-items" class="import-items">${result.live_items.map((item) => `<label class="import-item"><input type="checkbox" data-live-index="${item.index}" checked><span><strong>${escapeHtml(liveText(item.name) || `直播组 ${item.index}`)}</strong><small>${escapeHtml(liveText(item.url) || '无独立清单地址')}${item.enabled ? '' : ' · 已停用'}</small></span><span class="${item.overwrite ? 'import-overwrite' : 'muted'}">${item.overwrite ? '覆盖' : '新增'}</span></label>`).join('')}</div></div>` : '';
+  const vodPicker = importItems.length ? '<div class="import-picker"><strong>影视源</strong><input id="import-search" type="search" placeholder="搜索源名称或标识" aria-label="搜索待导入的影视源"><div class="import-picker-actions"><span id="import-count" aria-live="polite"></span><button type="button" class="text-button" id="import-select-visible">全选当前结果</button><button type="button" class="text-button" id="import-clear">取消全选</button></div><div id="import-items" class="import-items"></div></div>' : '';
+  const errors = [
+    ...result.errors.map((error) => ({ ...error, label: '影视源' })),
+    ...result.live_errors.map((error) => ({ ...error, label: '直播源' })),
+  ];
+  const pluginNote = [
+    result.bound_plugins ? `<p class="muted">${result.bound_plugins} 个插件源会保留自己的插件包，不必勾选「同时替换全局配置」。</p>` : '',
+    result.unbound_csp_plugins ? `<p class="danger">${result.unbound_csp_plugins} 个插件源没有独立插件包，仍依赖发布配置的全局插件包。</p>` : '',
+  ].join('');
   element('import-result').hidden = false;
-  element('import-result').innerHTML = `<strong>${result.format === 'tvbox' ? 'TVBox 单仓' : 'BoxAPI 备份'} · 新增 ${result.created} · 覆盖 ${result.updated} · 错误 ${result.errors.length}</strong>${globals}${result.live_count ? `<p>含 ${result.live_count} 组直播。</p>` : ''}${result.plugins ? `<p>含 ${result.plugins} 个插件源。请只发布可信配置；插件由客户端加载。</p>` : ''}${result.relative_paths ? '<p class="danger">检测到相对路径。迁移到新地址前，请确认插件或资源路径仍可访问。</p>' : ''}<p>${escapeHtml(result.note)}</p>${result.errors.slice(0, 30).map((error) => `<p class="danger">第 ${error.index} 项：${escapeHtml(error.message)}</p>`).join('')}`;
-  if (!result.errors.length) { state.importConfig = config; element('apply-import').disabled = false; }
+  element('import-result').innerHTML = `<strong>${result.format === 'tvbox' ? 'TVBox 单仓' : 'BoxAPI 备份'} · 影视源 ${result.created} 个新增、${result.updated} 个覆盖</strong>${state.view === 'live' ? livePicker + vodPicker : vodPicker + livePicker}${!result.live_items.length && state.view === 'live' ? '<p class="muted">未找到可导入的直播源。</p>' : ''}${globals}${pluginNote}${result.relative_paths ? '<p class="danger">检测到相对路径。迁移到新地址前，请确认插件或资源路径仍可访问。</p>' : ''}<p class="muted">${escapeHtml(result.note)}</p>${errors.length ? `<details><summary>${errors.length} 个无效条目，不会导入</summary>${errors.slice(0, 30).map((error) => `<p class="danger">${error.label}第 ${error.index} 项：${escapeHtml(error.message)}</p>`).join('')}${errors.length > 30 ? '<p>仅显示前 30 项。</p>' : ''}</details>` : ''}`;
+  element('import-globals')?.addEventListener('change', updateImportSelection);
+  function setAllLive(checked) {
+    importLiveSelected.clear();
+    element('import-live-items').querySelectorAll('input').forEach((input) => {
+      input.checked = checked;
+      if (checked) importLiveSelected.add(Number(input.dataset.liveIndex));
+    });
+    updateImportSelection();
+  }
+  element('import-live-all')?.addEventListener('click', () => setAllLive(true));
+  element('import-live-clear')?.addEventListener('click', () => setAllLive(false));
+  element('import-live-items')?.addEventListener('change', (event) => {
+    const index = Number(event.target.dataset.liveIndex);
+    if (event.target.checked) importLiveSelected.add(index); else importLiveSelected.delete(index);
+    updateImportSelection();
+  });
+  if (!importItems.length) { updateImportSelection(); return; }
+  element('import-search').addEventListener('input', renderImportItems);
+  element('import-select-visible').addEventListener('click', () => {
+    visibleImportItems().forEach((item) => importSelected.add(item.index)); renderImportItems();
+  });
+  element('import-clear').addEventListener('click', () => { importSelected.clear(); renderImportItems(); });
+  element('import-items').addEventListener('change', (event) => {
+    const index = Number(event.target.dataset.importIndex);
+    if (event.target.checked) importSelected.add(index); else importSelected.delete(index);
+    updateImportSelection();
+  });
+  renderImportItems();
 });
 
 onSubmit('rule-form', async (form) => {
@@ -384,7 +610,19 @@ element('source-search').addEventListener('input', () => {
 });
 element('group-filter').addEventListener('change', () => { state.page = 1; loadSources().catch((error) => notify(error.message, true)); });
 element('import-json').addEventListener('input', resetImportPreview);
-element('import-url').addEventListener('input', resetImportPreview);
+element('import-url').addEventListener('input', () => { resetImportPreview(); closeImportLinks(); });
+element('import-link-toggle').addEventListener('click', toggleImportLinks);
+element('import-dialog').addEventListener('close', closeImportLinks);
+element('import-dialog').addEventListener('cancel', (event) => {
+  if (element('import-link-options').hidden) return;
+  event.preventDefault(); closeImportLinks(); element('import-link-toggle').focus();
+});
+element('import-dialog').addEventListener('click', (event) => {
+  if (!event.target.closest('.subscription-picker')) closeImportLinks();
+});
+setInterval(() => {
+  if (state.view === 'links' && !element('workspace').hidden && !document.hidden) loadSubscriptionLinks().catch(() => {});
+}, 5000);
 element('import-file').addEventListener('change', async (event) => {
   const file = event.target.files[0]; if (!file) return;
   resetImportPreview();

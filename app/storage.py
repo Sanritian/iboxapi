@@ -21,6 +21,13 @@ class Store:
                     id INTEGER PRIMARY KEY, source_id INTEGER NOT NULL REFERENCES sources(id) ON DELETE CASCADE,
                     body TEXT NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS live_sources (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT, body TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1
+                );
+                CREATE TABLE IF NOT EXISTS subscription_links (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, url TEXT UNIQUE NOT NULL,
+                    status TEXT NOT NULL DEFAULT 'pending', detail TEXT NOT NULL DEFAULT '', checked_at TEXT
+                );
                 CREATE TABLE IF NOT EXISTS publications (
                     id INTEGER PRIMARY KEY, body TEXT NOT NULL,
                     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
@@ -38,8 +45,29 @@ class Store:
             connection.execute("INSERT OR IGNORE INTO settings VALUES ('token', ?)", (secrets.token_urlsafe(32),))
             connection.execute("INSERT OR IGNORE INTO settings VALUES ('active_publication', '0')")
             connection.execute("INSERT OR IGNORE INTO settings VALUES ('tvbox_globals', ?)", ('{"parses":[],"flags":[]}',))
+            self.migrate_live_sources(connection)
             self.remove_legacy_catalog(connection)
             self.remove_legacy_automation(connection)
+
+    @staticmethod
+    def migrate_live_sources(connection):
+        row = connection.execute("SELECT value FROM settings WHERE key='tvbox_globals'").fetchone()
+        globals_ = json.loads(row[0])
+        if "lives" not in globals_:
+            return
+        lives = globals_.pop("lives")
+        if isinstance(lives, list):
+            connection.executemany("INSERT INTO live_sources(body) VALUES (?)", (
+                (json.dumps(entry, ensure_ascii=False),) for entry in lives if isinstance(entry, dict)
+            ))
+        connection.execute("UPDATE settings SET value=? WHERE key='tvbox_globals'", (json.dumps(globals_, ensure_ascii=False),))
+
+    @staticmethod
+    def live_sources(connection):
+        return [
+            {"id": row["id"], "enabled": bool(row["enabled"]), "entry": json.loads(row["body"])}
+            for row in connection.execute("SELECT id, body, enabled FROM live_sources ORDER BY id")
+        ]
 
     @staticmethod
     def remove_legacy_automation(connection):

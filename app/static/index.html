@@ -19,6 +19,8 @@
       <a class="wordmark" href="/" aria-label="BoxAPI 首页">BOX<span>API</span></a><div class="workspace-label">个人媒体基础设施</div>
       <nav aria-label="主要导航">
         <button data-view="sources" class="nav-item active"><span>▤</span>影视源库<b id="nav-count">0</b></button>
+        <button data-view="live" class="nav-item"><span>◉</span>直播源库<b id="nav-live-count">0</b></button>
+        <button data-view="links" class="nav-item"><span>↔</span>接口源库</button>
         <button data-view="rules" class="nav-item"><span>⌁</span>广告规则<em>预览</em></button>
         <button data-view="publication" class="nav-item"><span>↗</span>配置发布</button>
         <button data-view="events" class="nav-item"><span>≡</span>操作记录</button>
@@ -33,7 +35,7 @@
           <div class="library-layout"><div class="library-main">
             <div class="library-summary"><strong id="source-total">0</strong><span>个影视源</span><i></i><span><b id="enabled-total">0</b> 个已启用</span><span class="summary-note">修改后需重新发布</span></div>
             <div class="panel source-panel"><div class="toolbar"><label class="search"><span>⌕</span><input id="source-search" placeholder="搜索源名称或标识" aria-label="搜索源名称或标识"></label><select id="group-filter" aria-label="筛选分组"><option value="">全部分组</option></select><button data-action="import" class="secondary">导入</button><a class="secondary" href="/api/export" download>导出</a></div>
-              <div id="batch-toolbar" class="batch-toolbar" hidden><span id="selection-count"></span><button class="text-button" data-action="batch-enable">启用</button><button class="text-button" data-action="batch-disable">停用</button><button class="text-button" data-action="clear-selection">取消选择</button></div>
+              <div id="batch-toolbar" class="batch-toolbar" hidden><span id="selection-count"></span><button class="text-button" data-action="batch-enable">启用</button><button class="text-button" data-action="batch-disable">停用</button><button class="text-button danger" data-action="batch-delete">删除所选</button><button class="text-button" data-action="clear-selection">取消选择</button></div>
               <div class="table-scroll"><table class="source-table"><thead><tr><th class="check-cell"><input type="checkbox" id="select-all" aria-label="选择当前页全部源"></th><th>影视源 / 地址</th><th>分组</th><th>状态</th><th>操作</th></tr></thead><tbody id="source-rows"></tbody></table></div>
               <div id="source-empty" class="empty" hidden><div class="empty-symbol">▤</div><h3>从第一个影视源开始</h3><p>添加 JSON 采集接口，或导入已有的 TVBox 配置。<br>这里不会预置来源不明的影视源。</p><button class="primary" data-action="add-source">＋ 添加影视源</button></div>
               <footer class="pagination"><span id="page-info">正在加载…</span><div><button class="secondary" data-action="previous-page" id="previous-page" aria-label="上一页">←</button><button class="secondary" data-action="next-page" id="next-page" aria-label="下一页">→</button></div></footer>
@@ -44,8 +46,24 @@
             <div class="rule-note"><span>⌁</span><h3>广告规则，先预览再判断。</h3><p>按源保存地址特征，查看命中分片与时长。当前不自动修改电视端播放，避免误删正片。</p><button class="text-button" data-view="rules">查看广告规则 →</button></div>
           </aside></div>
         </section>
+        <section id="links-view" class="view" hidden>
+          <div class="panel">
+            <div class="toolbar"><strong id="link-summary">订阅地址</strong></div>
+            <div id="link-table" class="table-scroll" hidden><table><thead><tr><th>订阅地址</th><th>检测结果</th><th>最后检查</th><th>操作</th></tr></thead><tbody id="link-rows"></tbody></table></div>
+            <div id="link-empty" class="empty" hidden><h3>还没有收藏的接口</h3><p>添加别人分享的 TVBox 订阅地址，BoxAPI 会自动检查。</p></div>
+          </div>
+          <div class="notice live-note"><strong>可导入的地址才会出现在下拉框</strong><p>添加后自动检测，之后每 6 小时复查。失败的地址留在这里，可手动重查或删除。检测不代表能播放，也不会自动导入。</p><button class="text-button" data-view="sources">前往影视源库 →</button></div>
+        </section>
+        <section id="live-view" class="view" hidden>
+          <div class="panel">
+            <div class="toolbar"><strong id="live-summary">直播源</strong><button data-action="import" class="secondary">导入订阅</button><a class="secondary" href="/api/export" download>导出备份</a></div>
+            <div class="table-scroll" id="live-table" hidden><table><thead><tr><th>直播组</th><th>清单地址</th><th>状态</th><th>操作</th></tr></thead><tbody id="live-rows"></tbody></table></div>
+            <div id="live-empty" class="empty" hidden><h3>还没有直播源</h3><p>可添加 M3U 或 TXT 直播列表，也可从 TVBox 订阅中勾选直播组。</p></div>
+          </div>
+          <div class="notice live-note"><strong>IPTV 和影视共用一个订阅地址</strong><p>重新发布后，电视刷新订阅才能看到变化。部分 Box 版本只读第一份 IPTV 清单，或优先使用电视设置里的直播地址。</p><button class="text-button" data-view="publication">前往配置发布 →</button></div>
+        </section>
         <section id="rules-view" class="view" hidden><div class="notice"><strong>当前为规则预览工具，不是自动去广告服务。</strong><p>支持未加密的简单点播 M3U8。粘贴清单进行本地分析，不请求清单中的地址；加密、多轨、直播和画面内广告不处理。</p></div><div id="rule-cards" class="rule-grid"></div></section>
-        <section id="publication-view" class="view" hidden><div class="panel subscription-panel"><div><span class="eyebrow">SUBSCRIPTION ENDPOINT</span><h2>电视端只需填写这个地址</h2><p>地址包含访问令牌，请像密码一样保管。公网部署请使用 HTTPS。</p></div><div class="subscription-actions"><button class="primary" data-action="copy-feed">复制订阅地址</button><button class="secondary danger" data-action="rotate">重置地址</button></div><label class="subscription-url">订阅地址（点击显示）<input id="feed-url" type="password" readonly autocomplete="off" aria-label="订阅地址"></label></div><div class="section-title"><h2>发布历史</h2><span>保留最近 30 个版本 · 回滚不修改源库草稿</span></div><div class="panel table-scroll"><table><thead><tr><th>版本</th><th>发布时间</th><th>影视源</th><th>状态</th><th>操作</th></tr></thead><tbody id="version-rows"></tbody></table><div id="versions-empty" class="empty" hidden><h3>还没有发布过配置</h3><p>添加影视源后，点击“发布当前配置”。</p></div></div></section>
+        <section id="publication-view" class="view" hidden><div class="panel subscription-panel"><div><span class="eyebrow">SUBSCRIPTION ENDPOINT</span><h2>电视端只需填写这个地址</h2><p>地址包含访问令牌，请像密码一样保管。公网部署请使用 HTTPS。</p></div><div class="subscription-actions"><button class="primary" data-action="copy-feed">复制订阅地址</button><button class="secondary danger" data-action="rotate">重置地址</button></div><label class="subscription-url">订阅地址（点击显示）<input id="feed-url" type="password" readonly autocomplete="off" aria-label="订阅地址"></label></div><div class="section-title"><h2>发布历史</h2><span>保留最近 30 个版本 · 回滚不修改源库草稿</span></div><div class="panel table-scroll"><table><thead><tr><th>版本</th><th>发布时间</th><th>已发布的源</th><th>状态</th><th>操作</th></tr></thead><tbody id="version-rows"></tbody></table><div id="versions-empty" class="empty" hidden><h3>还没有发布过配置</h3><p>添加影视源或直播源后，点击“发布当前配置”。</p></div></div></section>
         <section id="events-view" class="view" hidden><div class="panel"><div class="panel-heading"><h2>最近操作</h2><span>显示最近 15 条 · 时间使用本地时区</span></div><div id="event-list"></div></div></section>
       </div>
     </main>
@@ -69,7 +87,29 @@
     <footer class="dialog-footer"><button type="button" class="secondary" data-close>取消</button><button type="submit" class="primary">保存影视源</button></footer>
   </form></dialog>
   <datalist id="known-groups"></datalist>
-  <dialog id="import-dialog"><form id="import-form"><header class="dialog-heading"><div><span class="eyebrow">IMPORT CONFIGURATION</span><h2>导入源配置</h2></div><button type="button" data-close class="icon-button" aria-label="关闭">×</button></header><p>导入 TVBox 单仓配置（<code>sites</code>）或 BoxAPI 备份（<code>sources</code>）。预览会列出源覆盖和全局配置变更。</p><label>TVBox 订阅地址<input id="import-url" type="text" inputmode="url" spellcheck="false" autocomplete="off" maxlength="2048" placeholder="https://example.com/tv"></label><label>或选择 JSON 文件（最多 2 MB）<input type="file" id="import-file" accept=".json,application/json"></label><label>或粘贴配置 JSON<textarea id="import-json" rows="7" spellcheck="false" placeholder='{"sites": [{"key": "my-source", "name": "我的源", "type": 1, "api": "https://example.com/api"}]}'></textarea></label><div id="import-result" class="notice import-receipt" aria-live="polite" hidden></div><footer class="dialog-footer"><button type="submit" class="secondary">检查导入内容</button><button type="button" class="primary" data-action="apply-import" id="apply-import" disabled>确认导入</button></footer></form></dialog>
+  <dialog id="live-dialog"><form id="live-form">
+    <header class="dialog-heading"><div><span class="eyebrow">LIVE SOURCE SETTINGS</span><h2 id="live-dialog-title">添加直播源</h2></div><button type="button" data-close class="icon-button" aria-label="关闭">×</button></header>
+    <label>直播组名称<input name="name" maxlength="160" placeholder="例如：我的直播列表"></label>
+    <label>直播清单地址<input name="url" inputmode="url" maxlength="4096" spellcheck="false" placeholder="https://example.com/live.m3u"></label>
+    <label class="checkbox-label"><input name="enabled" type="checkbox" checked>发布时包含这组直播</label>
+    <p class="muted" id="live-dialog-help">填写 M3U 或 TXT 直播列表的 HTTP(S) 地址。</p>
+    <footer class="dialog-footer"><button type="button" class="secondary" data-close>取消</button><button type="submit" class="primary">保存直播源</button></footer>
+  </form></dialog>
+  <dialog id="link-dialog"><form id="link-form">
+    <header class="dialog-heading"><div><span class="eyebrow">SUBSCRIPTION LIBRARY</span><h2>添加接口地址</h2></div><button type="button" data-close class="icon-button" aria-label="关闭">×</button></header>
+    <label>名称（选填）<input name="name" maxlength="100" placeholder="例如：朋友分享的订阅"></label>
+    <label>TVBox 订阅地址<input name="url" type="text" inputmode="url" spellcheck="false" autocomplete="off" maxlength="2048" placeholder="https://example.com/tv" required></label>
+    <footer class="dialog-footer"><button type="button" class="secondary" data-close>取消</button><button type="submit" class="primary">保存并检测</button></footer>
+  </form></dialog>
+  <dialog id="import-dialog"><form id="import-form">
+    <header class="dialog-heading"><div><span class="eyebrow">IMPORT CONFIGURATION</span><h2>导入源配置</h2></div><button type="button" data-close class="icon-button" aria-label="关闭">×</button></header>
+    <p>导入 TVBox 单仓配置或 BoxAPI 备份。检查后，可分别勾选要导入的影视源和直播源。</p>
+    <label for="import-url">TVBox 订阅地址</label>
+    <div class="subscription-picker">
+      <div class="subscription-picker-input"><input id="import-url" type="text" inputmode="url" spellcheck="false" autocomplete="off" maxlength="2048" placeholder="输入地址或从接口源库选择"><button id="import-link-toggle" type="button" class="secondary" aria-expanded="false" aria-controls="import-link-options">从库中选 ▾</button></div>
+      <div id="import-link-options" class="subscription-picker-options" hidden></div>
+    </div>
+    <label>或选择 JSON 文件（最多 2 MB）<input type="file" id="import-file" accept=".json,application/json"></label><label>或粘贴配置 JSON<textarea id="import-json" rows="7" spellcheck="false" placeholder='{"lives": [{"name": "我的直播列表", "type": 0, "url": "https://example.com/live.m3u"}]}'></textarea></label><div id="import-result" class="notice import-receipt" aria-live="polite" hidden></div><footer class="dialog-footer"><button type="submit" class="secondary">检查导入内容</button><button type="button" class="primary" data-action="apply-import" id="apply-import" disabled>确认导入</button></footer></form></dialog>
   <dialog id="rule-dialog"><form id="rule-form"><header class="dialog-heading"><div><span class="eyebrow">AD RULE / PREVIEW ONLY</span><h2>创建源专属规则</h2></div><button type="button" data-close class="icon-button" aria-label="关闭">×</button></header><input name="source_id" type="hidden"><p id="rule-source-name" class="notice"></p><label>规则名称<input name="name" required maxlength="100" placeholder="例如：已确认的广告目录"></label><label>广告分片地址特征（每行一条）<textarea name="patterns" rows="4" required placeholder="/confirmed-ad-folder/"></textarea></label><p class="muted">按完整分片地址做大小写敏感的包含匹配。只填写你已确认的特征；不根据分片时长或不连续标记推断广告。</p><label>最大允许删除时长占比（%）<input name="ratio" type="number" min="1" max="50" value="20" required></label><footer class="dialog-footer"><button type="button" class="secondary" data-close>取消</button><button type="submit" class="primary">保存预览规则</button></footer></form></dialog>
   <dialog id="preview-dialog" class="wide-dialog"><form id="preview-form"><header class="dialog-heading"><div><span class="eyebrow">MANIFEST INSPECTOR</span><h2>查看规则命中</h2></div><button type="button" data-close class="icon-button" aria-label="关闭">×</button></header><input name="rule_id" type="hidden"><p id="preview-rule-name" class="muted"></p><label>清单的原始地址（用于补全相对路径）<input name="base_url" type="url" required placeholder="https://example.com/video/index.m3u8"></label><label>M3U8 原文<textarea name="manifest" rows="9" required spellcheck="false" placeholder="#EXTM3U"></textarea></label><button class="primary" type="submit">分析分片</button><div id="preview-result" hidden></div></form></dialog>
   <dialog id="ad-scan-dialog" aria-labelledby="ad-scan-title">

@@ -1,4 +1,4 @@
-from typing import Literal
+from typing import Annotated, Literal
 from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -44,13 +44,46 @@ class BatchInput(StrictModel):
     enabled: bool
 
 
+class BatchDeleteInput(StrictModel):
+    ids: list[Annotated[int, Field(strict=True, ge=1, le=2**63 - 1)]] = Field(min_length=1, max_length=500)
+
+
+class LiveSourceInput(StrictModel):
+    name: str = Field(min_length=1, max_length=160)
+    url: str = Field(min_length=1, max_length=4096)
+    enabled: bool = True
+
+    @field_validator("url")
+    @classmethod
+    def validate_url(cls, value):
+        return http_url(value)
+
+
+class LiveSourceUpdate(StrictModel):
+    name: str = Field(default="", max_length=160)
+    url: str = Field(default="", max_length=4096)
+    enabled: bool = True
+
+
 class ImportInput(StrictModel):
     config: dict
     apply: bool = False
+    selected_indices: list[Annotated[int, Field(strict=True, ge=1, le=5000)]] | None = Field(default=None, max_length=5000)
+    selected_live_indices: list[Annotated[int, Field(strict=True, ge=1, le=5000)]] | None = Field(default=None, max_length=5000)
+    include_globals: bool = True
 
 
 class SubscriptionInput(StrictModel):
     url: str = Field(min_length=1, max_length=2048)
+
+
+class SubscriptionLinkInput(SubscriptionInput):
+    name: str = Field(default="", max_length=100)
+
+    @field_validator("url")
+    @classmethod
+    def validate_url(cls, value):
+        return http_url(value)
 
 
 class RuleInput(StrictModel):

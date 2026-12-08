@@ -98,6 +98,31 @@ def test_publication_snapshot_rollback_and_token(admin, source_body):
     assert admin.get(admin.get("/api/publication").json()["path"]).json() == first_feed
 
 
+def test_batch_delete_rolls_back_missing_ids_and_preserves_publication(admin, source_body):
+    first_id = admin.post('/api/sources', json=source_body).json()['id']
+    second_id = admin.post('/api/sources', json={**source_body, 'key': 'second'}).json()['id']
+    keep_id = admin.post('/api/sources', json={**source_body, 'key': 'keep'}).json()['id']
+    for source_id in (first_id, keep_id):
+        rule = {'source_id': source_id, 'name': '广告规则', 'patterns': ['/ads/'], 'max_removed_ratio': 0.2}
+        assert admin.post('/api/rules', json=rule).status_code == 201
+    assert admin.post('/api/publication').status_code == 200
+    path = admin.get('/api/publication').json()['path']
+    before = admin.get(path).json()
+    endpoint = '/api/sources/batch-delete'
+
+    assert admin.post(endpoint, json={'ids': []}).status_code == 422
+    assert admin.post(endpoint, json={'ids': [first_id, 999]}).status_code == 404
+    assert admin.get('/api/sources').json()['total'] == 3
+    assert len(admin.get('/api/rules').json()) == 2
+
+    assert admin.post(endpoint, json={'ids': [first_id, second_id, first_id]}).json() == {'deleted': 2}
+    assert [source['id'] for source in admin.get('/api/sources').json()['items']] == [keep_id]
+    assert [rule['source_id'] for rule in admin.get('/api/rules').json()] == [keep_id]
+    assert admin.get(path).json() == before
+    assert admin.post('/api/publication').status_code == 200
+    assert [site['key'] for site in admin.get(path).json()['sites']] == ['keep']
+
+
 def test_rules_preview_and_cascade(admin, source_body):
     source_id = admin.post("/api/sources", json=source_body).json()["id"]
     rule = {"source_id": source_id, "name": "已确认目录", "patterns": ["/ads/"], "max_removed_ratio": 0.5}

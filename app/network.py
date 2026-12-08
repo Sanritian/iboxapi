@@ -2,6 +2,7 @@ import asyncio
 import errno
 import ipaddress
 import json
+import re
 import socket
 from urllib.parse import urljoin, urlsplit
 
@@ -12,6 +13,8 @@ from app.models import http_url
 
 
 REQUEST_HEADERS = {"Accept": "application/json", "User-Agent": "BoxAPI/0.1 (Source health check)"}
+TVBOX_HEADERS = {**REQUEST_HEADERS, "User-Agent": "okhttp/3.12.13"}
+HTML_START = re.compile(rb'\s*(?:<!--[\s\S]*?-->\s*)*(?:<!doctype\s+html\b|<(?:html|head|body)\b)', re.I)
 
 
 class UpstreamHTTPError(ValueError):
@@ -76,6 +79,16 @@ async def fetch_bytes(url: str):
         return body
 
 
+async def fetch_subscription(url: str):
+    async with asyncio.timeout(20):
+        body, effective_url = await _fetch_bytes(url)
+        if HTML_START.match(body[:4096].removeprefix(b'\xef\xbb\xbf')):
+            body, effective_url = await _fetch_bytes(url, headers=TVBOX_HEADERS)
+            if HTML_START.match(body[:4096].removeprefix(b'\xef\xbb\xbf')):
+                raise ValueError("订阅地址返回的是网页，不是 TVBox 配置；请检查地址或下载 JSON 后导入")
+        return body, effective_url
+
+
 async def fetch_manifest(url: str):
     async with asyncio.timeout(8):
         body, effective_url = await _fetch_bytes(url, manifest=True)
@@ -85,9 +98,10 @@ async def fetch_manifest(url: str):
         raise ValueError('M3U8 清单不是有效的 UTF-8') from error
 
 
-async def _fetch_bytes(url: str, *, manifest=False):
+async def _fetch_bytes(url: str, *, manifest=False, headers=None):
     limit = 256 * 1024 if manifest else 2_000_000
-    headers = {**REQUEST_HEADERS, 'Accept': 'application/vnd.apple.mpegurl, application/x-mpegURL, text/plain, */*'} if manifest else REQUEST_HEADERS
+    if headers is None:
+        headers = {**REQUEST_HEADERS, 'Accept': 'application/vnd.apple.mpegurl, application/x-mpegURL, text/plain, */*'} if manifest else REQUEST_HEADERS
     connector = aiohttp.TCPConnector(resolver=PublicResolver(), use_dns_cache=False, limit=4)
     async with aiohttp.ClientSession(connector=connector, timeout=aiohttp.ClientTimeout(total=12, connect=4), trust_env=False, cookie_jar=aiohttp.DummyCookieJar()) as session:
         for attempt in range(4):

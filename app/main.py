@@ -7,7 +7,7 @@ import secrets
 import sqlite3
 import time
 from collections import OrderedDict, deque
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request, Response
@@ -19,10 +19,11 @@ from pydantic import ValidationError
 from app.adapters import ADAPTERS
 from app.ad_scan import scan_source
 from app.hls import preview
-from app.models import AdScanInput, BatchInput, ImportInput, LoginInput, PreviewInput, RuleInput, SourceInput, SubscriptionInput
-from app.network import detection_error, fetch_bytes
+from app.models import AdScanInput, BatchDeleteInput, BatchInput, ImportInput, LiveSourceInput, LiveSourceUpdate, LoginInput, PreviewInput, RuleInput, SourceInput, SubscriptionInput, SubscriptionLinkInput
+from app.network import detection_error
 from app.storage import Store
-from app.tvbox import config_parts, decode_subscription, edit_source_record, import_source, published_site, relative_references
+from app.subscriptions import monitor_links, read_subscription
+from app.tvbox import config_parts, edit_source_record, import_live_source, import_source, live_identity, published_site, relative_references, site_plugin_package, split_live_sources
 
 
 STATIC = Path(__file__).parent / "static"
@@ -55,7 +56,14 @@ def create_app(data_dir: str | None = None, admin_password: str | None = None):
         application.state.login_slots = asyncio.Semaphore(2)
         application.state.check_slots = asyncio.Semaphore(4)
         application.state.ad_scan_slots = asyncio.Semaphore(2)
-        yield
+        application.state.subscription_wake = asyncio.Event()
+        monitor = asyncio.create_task(monitor_links(application.state.store, application.state.check_slots, application.state.subscription_wake))
+        try:
+            yield
+        finally:
+            monitor.cancel()
+            with suppress(asyncio.CancelledError):
+                await monitor
 
     application = FastAPI(title="BoxAPI · 源控制台", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 
@@ -152,10 +160,11 @@ def create_app(data_dir: str | None = None, admin_password: str | None = None):
         with store(request).connect() as connection:
             total = connection.execute("SELECT COUNT(*) FROM sources").fetchone()[0]
             enabled = connection.execute("SELECT COUNT(*) FROM sources WHERE json_extract(body, '$.enabled')=1").fetchone()[0]
+            live_total, live_enabled = connection.execute("SELECT COUNT(*), COALESCE(SUM(enabled), 0) FROM live_sources").fetchone()
             rules = connection.execute("SELECT COUNT(*) FROM rules").fetchone()[0]
             groups = [row[0] for row in connection.execute("SELECT DISTINCT json_extract(body, '$.group') FROM sources ORDER BY 1")]
             events = [dict(row) for row in connection.execute("SELECT * FROM events ORDER BY id DESC LIMIT 15")]
-        return {"total": total, "enabled": enabled, "rules": rules, "groups": groups, "events": events}
+        return {"total": total, "enabled": enabled, "live_total": live_total, "live_enabled": live_enabled, "rules": rules, "groups": groups, "events": events}
 
     @api.get("/sources")
     def sources(request: Request, q: str = Query(default="", max_length=100), group: str = Query(default="", max_length=60), page: int = Query(default=1, ge=1), size: int = Query(default=25, ge=1, le=100)):
@@ -224,6 +233,18 @@ def create_app(data_dir: str | None = None, admin_password: str | None = None):
             database.event(connection, "批量启用" if body.enabled else "批量停用", f"{len(ids)} 个源")
         return {"updated": len(ids)}
 
+    @api.post("/sources/batch-delete")
+    def batch_delete(body: BatchDeleteInput, request: Request):
+        database = store(request)
+        ids = list(dict.fromkeys(body.ids))
+        placeholders = ",".join("?" for source_id in ids)
+        with database.connect() as connection:
+            deleted = connection.execute(f"DELETE FROM sources WHERE id IN ({placeholders})", ids).rowcount
+            if deleted != len(ids):
+                raise HTTPException(404, "部分源已不存在，本次未删除任何源，请刷新后重试")
+            database.event(connection, "批量删除源", f"{deleted} 个源")
+        return {"deleted": deleted}
+
     @api.post("/sources/{source_id}/check")
     async def check(source_id: int, request: Request):
         database = store(request)
@@ -257,55 +278,185 @@ def create_app(data_dir: str | None = None, admin_password: str | None = None):
             patterns = list(dict.fromkeys(pattern for row in rows for pattern in json.loads(row[0])['patterns']))
             return await scan_source(source, body.playlist_url, patterns)
 
+    @api.get("/live-sources")
+    def live_sources(request: Request):
+        with store(request).connect() as connection:
+            return Store.live_sources(connection)
+
+    @api.post("/live-sources", status_code=201)
+    def add_live_source(body: LiveSourceInput, request: Request):
+        entry = {"name": body.name, "type": 0, "url": body.url}
+        database = store(request)
+        with database.connect() as connection:
+            cursor = connection.execute("INSERT INTO live_sources(body, enabled) VALUES (?, ?)", (json.dumps(entry, ensure_ascii=False), body.enabled))
+            database.event(connection, "添加直播源", body.name)
+        return {"id": cursor.lastrowid, "enabled": body.enabled, "entry": entry}
+
+    @api.patch("/live-sources/{source_id}")
+    def update_live_source(source_id: int, body: LiveSourceUpdate, request: Request):
+        database = store(request)
+        with database.connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            row = connection.execute("SELECT body, enabled FROM live_sources WHERE id=?", (source_id,)).fetchone()
+            if row is None:
+                raise HTTPException(404, "直播源不存在")
+            entry = json.loads(row["body"])
+            changes = body.model_dump(exclude_unset=True)
+            enabled = changes.pop("enabled", bool(row["enabled"]))
+            for field, value in changes.items():
+                if value:
+                    entry[field] = value
+                else:
+                    entry.pop(field, None)
+            connection.execute("UPDATE live_sources SET body=?, enabled=? WHERE id=?", (json.dumps(entry, ensure_ascii=False), enabled, source_id))
+            database.event(connection, "更新直播源", f"直播源 #{source_id}")
+        return {"id": source_id, "enabled": enabled, "entry": entry}
+
+    @api.delete("/live-sources/{source_id}")
+    def delete_live_source(source_id: int, request: Request):
+        database = store(request)
+        with database.connect() as connection:
+            if not connection.execute("DELETE FROM live_sources WHERE id=?", (source_id,)).rowcount:
+                raise HTTPException(404, "直播源不存在")
+            database.event(connection, "删除直播源", f"直播源 #{source_id}")
+        return {"ok": True}
+
     @api.post("/import")
     def import_config(body: ImportInput, request: Request):
         try:
             entries, globals_, single_feed = config_parts(body.config)
+            spider = (globals_ or {}).get("spider") if single_feed else None
+            live_entries, globals_, live_backup = split_live_sources(body.config, globals_, single_feed)
         except ValueError as error:
             raise HTTPException(422, str(error)) from error
+        selected = None if body.selected_indices is None else set(body.selected_indices)
+        if selected and max(selected) > len(entries):
+            raise HTTPException(422, "所选条目不在配置中，请重新检查导入内容")
+        live_selected = None if body.selected_live_indices is None else set(body.selected_live_indices)
+        if live_selected and max(live_selected) > len(live_entries):
+            raise HTTPException(422, "所选直播源不在配置中，请重新检查导入内容")
+        if not body.include_globals:
+            globals_ = None
         validated, errors, seen = [], [], set()
         for index, entry in enumerate(entries, 1):
+            if selected is not None and index not in selected:
+                continue
             try:
-                source = import_source(entry, index, single_feed)
+                source = import_source(entry, index, single_feed, spider)
                 if source["key"] in seen:
                     raise ValueError("导入文件中存在重复源标识")
                 seen.add(source["key"])
-                validated.append(source)
+                validated.append((index, source))
             except ValidationError:
                 errors.append({"index": index, "message": "检查名称、key、源类型和 api；普通采集源须使用 HTTP(S)"})
             except ValueError as error:
                 errors.append({"index": index, "message": str(error)})
+        live_validated, live_errors = [], []
+        for index, value in enumerate(live_entries, 1):
+            if live_selected is not None and index not in live_selected:
+                continue
+            try:
+                entry, enabled = import_live_source(value, live_backup)
+                identity = live_identity(entry)
+                live_validated.append((index, entry, enabled, identity))
+            except ValueError as error:
+                live_errors.append({"index": index, "message": str(error)})
+        if body.apply:
+            if errors or live_errors:
+                raise HTTPException(422, "存在无效条目，未写入任何源；请先修正预览中的错误")
+            if not validated and not live_validated and globals_ is None:
+                raise HTTPException(422, "请至少选择一个影视源、直播源或全局配置")
         database = store(request)
         with database.connect() as connection:
             if body.apply:
                 connection.execute("BEGIN IMMEDIATE")
             existing = {row[0] for row in connection.execute("SELECT key FROM sources")}
-            updated = sum(source["key"] in existing for source in validated)
+            updated = sum(source["key"] in existing for _, source in validated)
+            existing_live = {}
+            if live_validated:
+                for source in Store.live_sources(connection):
+                    existing_live.setdefault(live_identity(source["entry"]), deque()).append(source)
+            live_rows = [
+                (index, entry, enabled, existing_live[identity].popleft() if existing_live.get(identity) else None)
+                for index, entry, enabled, identity in live_validated
+            ]
+            live_updated = sum(original is not None for _, _, _, original in live_rows)
             existing_globals = json.loads(connection.execute("SELECT value FROM settings WHERE key='tvbox_globals'").fetchone()[0])
             if body.apply:
-                if errors:
-                    raise HTTPException(422, "存在无效条目，未写入任何源；请先修正预览中的错误")
-                for source in validated:
+                for _, source in validated:
                     connection.execute("INSERT INTO sources(key, body) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET body=excluded.body, updated_at=CURRENT_TIMESTAMP, health='未检测'", (source["key"], json.dumps(source, ensure_ascii=False)))
+                for _, entry, enabled, original in live_rows:
+                    encoded = json.dumps(entry, ensure_ascii=False)
+                    if original:
+                        connection.execute("UPDATE live_sources SET body=?, enabled=? WHERE id=?", (encoded, enabled if live_backup else original["enabled"], original["id"]))
+                    else:
+                        connection.execute("INSERT INTO live_sources(body, enabled) VALUES (?, ?)", (encoded, enabled))
                 if globals_ is not None:
                     connection.execute("UPDATE settings SET value=? WHERE key='tvbox_globals'", (json.dumps(globals_, ensure_ascii=False),))
-                database.event(connection, "导入配置", f"新增 {len(validated) - updated}，覆盖 {updated}")
+                database.event(connection, "导入配置", f"影视源：新增 {len(validated) - updated}，覆盖 {updated}；直播源：新增 {len(live_validated) - live_updated}，覆盖 {live_updated}")
         return {
             "created": len(validated) - updated, "updated": updated, "errors": errors, "applied": body.apply,
             "format": "tvbox" if single_feed else "backup",
             "global_fields": sorted(globals_) if globals_ is not None else None,
             "removed_global_fields": sorted(existing_globals.keys() - globals_.keys()) if globals_ is not None else [],
-            "plugins": sum(source["type"] == 3 for source in validated),
-            "live_count": len(globals_["lives"]) if globals_ and isinstance(globals_.get("lives"), list) else 0,
+            "plugins": sum(source["type"] == 3 for _, source in validated),
+            "bound_plugins": sum(source["type"] == 3 and bool(site_plugin_package(source.get("site", {}))) for _, source in validated),
+            "unbound_csp_plugins": sum(source["type"] == 3 and source["api"].startswith("csp_") and not site_plugin_package(source.get("site", {})) for _, source in validated),
+            "items": [] if body.apply else [
+                {"index": index, "key": source["key"], "name": source["name"], "type": source["type"], "overwrite": source["key"] in existing}
+                for index, source in validated
+            ],
+            "live_count": len(live_validated), "live_created": len(live_validated) - live_updated, "live_updated": live_updated,
+            "live_errors": live_errors,
+            "live_items": [] if body.apply else [
+                {"index": index, "name": entry.get("name"), "url": entry.get("url"), "enabled": enabled if live_backup or not original else original["enabled"], "overwrite": original is not None}
+                for index, entry, enabled, original in live_rows
+            ],
             "relative_paths": relative_references(body.config),
             "note": "同标识的源会覆盖，其他源会保留。只更新草稿，不会自动发布。",
         }
+
+    @api.get("/subscription-links")
+    def subscription_links(request: Request, ready: bool = False):
+        with store(request).connect() as connection:
+            if ready:
+                rows = connection.execute("SELECT id, name, url FROM subscription_links WHERE status='ready' ORDER BY id DESC")
+            else:
+                rows = connection.execute("SELECT * FROM subscription_links ORDER BY id DESC")
+            return [dict(row) for row in rows]
+
+    @api.post("/subscription-links", status_code=201)
+    async def add_subscription_link(body: SubscriptionLinkInput, request: Request):
+        with store(request).connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            if connection.execute("SELECT 1 FROM subscription_links WHERE url=?", (body.url,)).fetchone():
+                raise HTTPException(409, "这个地址已在接口源库中")
+            if connection.execute("SELECT COUNT(*) FROM subscription_links").fetchone()[0] >= 200:
+                raise HTTPException(422, "接口源库最多保存 200 个地址")
+            cursor = connection.execute("INSERT INTO subscription_links(name, url) VALUES (?, ?)", (body.name, body.url))
+        request.app.state.subscription_wake.set()
+        return {"id": cursor.lastrowid}
+
+    @api.post("/subscription-links/{link_id}/check", status_code=202)
+    async def queue_subscription_link(link_id: int, request: Request):
+        with store(request).connect() as connection:
+            if not connection.execute("UPDATE subscription_links SET status='pending', detail='', checked_at=NULL WHERE id=?", (link_id,)).rowcount:
+                raise HTTPException(404, "接口地址不存在")
+        request.app.state.subscription_wake.set()
+        return {"ok": True}
+
+    @api.delete("/subscription-links/{link_id}")
+    def remove_subscription_link(link_id: int, request: Request):
+        with store(request).connect() as connection:
+            if not connection.execute("DELETE FROM subscription_links WHERE id=?", (link_id,)).rowcount:
+                raise HTTPException(404, "接口地址不存在")
+        return {"ok": True}
 
     @api.post("/import/subscription")
     async def preview_subscription(body: SubscriptionInput, request: Request):
         async with request.app.state.check_slots:
             try:
-                config = await asyncio.to_thread(decode_subscription, await fetch_bytes(body.url))
+                config = await read_subscription(body.url)
             except Exception as error:
                 message = detection_error(error).removeprefix("检测失败：")
                 raise HTTPException(422, f"无法导入订阅：{message}") from error
@@ -318,13 +469,18 @@ def create_app(data_dir: str | None = None, admin_password: str | None = None):
             connection.execute("BEGIN")
             sources = [json.loads(row[0]) for row in connection.execute("SELECT body FROM sources ORDER BY id")]
             globals_ = json.loads(connection.execute("SELECT value FROM settings WHERE key='tvbox_globals'").fetchone()[0])
-        return JSONResponse({"version": 2, "sources": sources, "tvbox": globals_}, headers={"Content-Disposition": 'attachment; filename="boxapi-sources.json"'})
+            lives = [{"entry": source["entry"], "enabled": source["enabled"]} for source in Store.live_sources(connection)]
+        return JSONResponse({"version": 3, "sources": sources, "live_sources": lives, "tvbox": globals_}, headers={"Content-Disposition": 'attachment; filename="boxapi-sources.json"'})
 
     @api.get("/publication")
     def publication(request: Request):
         database = store(request)
         with database.connect() as connection:
-            versions = [{"id": row["id"], "created_at": row["created_at"], "count": len(json.loads(row["body"])["sites"])} for row in connection.execute("SELECT * FROM publications ORDER BY id DESC LIMIT 30")]
+            versions = []
+            for row in connection.execute("SELECT * FROM publications ORDER BY id DESC LIMIT 30"):
+                config = json.loads(row["body"])
+                lives = config.get("lives")
+                versions.append({"id": row["id"], "created_at": row["created_at"], "count": len(config["sites"]), "live_count": len(lives) if isinstance(lives, list) else 0})
         return {"active": int(database.setting("active_publication")), "path": f"/tvbox/{database.setting('token')}.json", "versions": versions}
 
     @api.post("/publication")
@@ -335,12 +491,15 @@ def create_app(data_dir: str | None = None, admin_password: str | None = None):
             sources = [json.loads(row[0]) for row in connection.execute("SELECT body FROM sources WHERE json_extract(body, '$.enabled')=1 ORDER BY json_extract(body, '$.order'), id")]
             config = json.loads(connection.execute("SELECT value FROM settings WHERE key='tvbox_globals'").fetchone()[0])
             config["sites"] = [published_site(source) for source in sources]
+            lives = [json.loads(row[0]) for row in connection.execute("SELECT body FROM live_sources WHERE enabled=1 ORDER BY id")]
+            if lives:
+                config["lives"] = lives
             cursor = connection.execute("INSERT INTO publications(body) VALUES (?)", (json.dumps(config, ensure_ascii=False),))
             version = cursor.lastrowid
             connection.execute("UPDATE settings SET value=? WHERE key='active_publication'", (str(version),))
-            database.event(connection, "发布配置", f"版本 {version} · {len(sources)} 个源")
+            database.event(connection, "发布配置", f"版本 {version} · {len(sources)} 个影视源，{len(lives)} 组直播源")
             connection.execute("DELETE FROM publications WHERE id NOT IN (SELECT id FROM publications ORDER BY id DESC LIMIT 30)")
-        return {"version": version, "count": len(config["sites"])}
+        return {"version": version, "count": len(config["sites"]), "live_count": len(lives)}
 
     @api.post("/publication/{version}/restore")
     def restore(version: int, request: Request):
