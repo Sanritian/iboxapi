@@ -1,6 +1,12 @@
 import pytest
 
-from app.adapters import configuration_api
+from app.adapters import configuration_api, content_url
+
+
+def test_content_url_preserves_business_parameters_except_explicit_overrides():
+    base = 'https://example.com/api?ac=list&t=7&token=a%2Fb&custom=film'
+    assert content_url(base, {'ac': 'detail'}) == 'https://example.com/api?t=7&token=a%2Fb&custom=film&ac=detail'
+    assert content_url(base, {'t': '8'}) == 'https://example.com/api?token=a%2Fb&custom=film&t=8'
 
 
 @pytest.mark.parametrize(("url", "expected"), [

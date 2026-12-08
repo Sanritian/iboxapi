@@ -17,10 +17,12 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
 
 from app.adapters import ADAPTERS
+from app.ad_scan import scan_source
 from app.hls import preview
-from app.models import BatchInput, ImportInput, LoginInput, PreviewInput, RuleInput, SourceInput
+from app.models import AdScanInput, BatchInput, ImportInput, LoginInput, PreviewInput, RuleInput, SourceInput
 from app.network import detection_error
 from app.storage import Store
+from app.tvbox import config_parts, edit_source_record, import_source, published_site, relative_references
 
 
 STATIC = Path(__file__).parent / "static"
@@ -52,6 +54,7 @@ def create_app(data_dir: str | None = None, admin_password: str | None = None):
         application.state.attempts = OrderedDict()
         application.state.login_slots = asyncio.Semaphore(2)
         application.state.check_slots = asyncio.Semaphore(4)
+        application.state.ad_scan_slots = asyncio.Semaphore(2)
         yield
 
     application = FastAPI(title="BoxAPI · 源控制台", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
@@ -183,10 +186,14 @@ def create_app(data_dir: str | None = None, admin_password: str | None = None):
     @api.put("/sources/{source_id}")
     def edit_source(source_id: int, body: SourceInput, request: Request):
         database = store(request)
-        require_source(database, source_id)
         try:
             with database.connect() as connection:
-                connection.execute("UPDATE sources SET key=?, body=?, updated_at=CURRENT_TIMESTAMP, health='未检测' WHERE id=?", (body.key, body.model_dump_json(), source_id))
+                connection.execute("BEGIN IMMEDIATE")
+                row = connection.execute("SELECT body FROM sources WHERE id=?", (source_id,)).fetchone()
+                if not row:
+                    raise HTTPException(404, "影视源不存在")
+                changes = edit_source_record(json.loads(row[0]), body.model_dump())
+                connection.execute("UPDATE sources SET key=?, body=?, updated_at=CURRENT_TIMESTAMP, health='未检测' WHERE id=?", (body.key, json.dumps(changes, ensure_ascii=False), source_id))
                 database.event(connection, "更新源", body.name)
         except sqlite3.IntegrityError as error:
             raise HTTPException(409, "源标识已存在") from error
@@ -221,6 +228,8 @@ def create_app(data_dir: str | None = None, admin_password: str | None = None):
     async def check(source_id: int, request: Request):
         database = store(request)
         source = require_source(database, source_id)
+        if source["type"] == 3:
+            raise HTTPException(422, "插件源只发布配置，请在 TVBox 客户端验证")
         try:
             async with request.app.state.check_slots:
                 result = await ADAPTERS[source["type"]].check(source)
@@ -231,47 +240,73 @@ def create_app(data_dir: str | None = None, admin_password: str | None = None):
             database.event(connection, "源检测", f"{source['name']} · {result}")
         return {"health": result, "playback_verified": False}
 
+    @api.post('/sources/{source_id}/ad-scan')
+    async def ad_scan(source_id: int, body: AdScanInput, request: Request):
+        database = store(request)
+        source = require_source(database, source_id)
+        if source['type'] == 3 and not body.playlist_url:
+            raise HTTPException(422, '插件源需提供 TVBox 播放时取得的点播 M3U8 地址')
+        slots = request.app.state.ad_scan_slots
+        if slots.locked():
+            raise HTTPException(429, '已有两项广告抽查正在运行，请稍后重试')
+        async with slots:
+            with database.connect() as connection:
+                rows = connection.execute('SELECT body FROM rules WHERE source_id=? ORDER BY id LIMIT 11', (source_id,)).fetchall()
+            if len(rows) > 10:
+                raise HTTPException(422, '一次最多匹配此源的 10 条规则；请精简规则，或在规则页逐条分析')
+            patterns = list(dict.fromkeys(pattern for row in rows for pattern in json.loads(row[0])['patterns']))
+            return await scan_source(source, body.playlist_url, patterns)
+
     @api.post("/import")
     def import_config(body: ImportInput, request: Request):
-        entries = body.config.get("sources", body.config.get("sites"))
-        if not isinstance(entries, list) or not 1 <= len(entries) <= 5000:
-            raise HTTPException(422, "配置必须包含 1–5000 项 sources 或 sites 数组")
+        try:
+            entries, globals_, single_feed = config_parts(body.config)
+        except ValueError as error:
+            raise HTTPException(422, str(error)) from error
         validated, errors, seen = [], [], set()
-        allowed = set(SourceInput.model_fields)
-        for index, entry in enumerate(entries):
+        for index, entry in enumerate(entries, 1):
             try:
-                if not isinstance(entry, dict):
-                    raise ValueError("源必须是对象")
-                if entry.get("kind", "vod") != "vod":
-                    raise ValueError("当前仅支持普通 JSON 采集源")
-                if entry.get("type", 1) != 1:
-                    raise ValueError("当前仅支持 type=1 JSON 采集源，不执行爬虫或插件")
-                source = SourceInput.model_validate({key: value for key, value in entry.items() if key in allowed})
-                if source.key in seen:
+                source = import_source(entry, index, single_feed)
+                if source["key"] in seen:
                     raise ValueError("导入文件中存在重复源标识")
-                seen.add(source.key)
+                seen.add(source["key"])
                 validated.append(source)
             except ValidationError:
-                errors.append({"index": index + 1, "message": "字段无效，请检查名称、key、HTTP(S) api 地址和源类型"})
+                errors.append({"index": index, "message": "检查名称、key、源类型和 api；普通采集源须使用 HTTP(S)"})
             except ValueError as error:
-                errors.append({"index": index + 1, "message": str(error)})
+                errors.append({"index": index, "message": str(error)})
         database = store(request)
         with database.connect() as connection:
+            if body.apply:
+                connection.execute("BEGIN IMMEDIATE")
             existing = {row[0] for row in connection.execute("SELECT key FROM sources")}
-            updated = sum(source.key in existing for source in validated)
+            updated = sum(source["key"] in existing for source in validated)
+            existing_globals = json.loads(connection.execute("SELECT value FROM settings WHERE key='tvbox_globals'").fetchone()[0])
             if body.apply:
                 if errors:
                     raise HTTPException(422, "存在无效条目，未写入任何源；请先修正预览中的错误")
                 for source in validated:
-                    connection.execute("INSERT INTO sources(key, body) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET body=excluded.body, updated_at=CURRENT_TIMESTAMP, health='未检测'", (source.key, source.model_dump_json()))
+                    connection.execute("INSERT INTO sources(key, body) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET body=excluded.body, updated_at=CURRENT_TIMESTAMP, health='未检测'", (source["key"], json.dumps(source, ensure_ascii=False)))
+                if globals_ is not None:
+                    connection.execute("UPDATE settings SET value=? WHERE key='tvbox_globals'", (json.dumps(globals_, ensure_ascii=False),))
                 database.event(connection, "导入配置", f"新增 {len(validated) - updated}，覆盖 {updated}")
-        return {"created": len(validated) - updated, "updated": updated, "errors": errors, "applied": body.apply, "note": "按 key 覆盖已有源；仅导入支持的源字段，忽略 spider、解析器及插件配置。不会自动发布。"}
+        return {
+            "created": len(validated) - updated, "updated": updated, "errors": errors, "applied": body.apply,
+            "format": "tvbox" if single_feed else "backup",
+            "global_fields": sorted(globals_) if globals_ is not None else None,
+            "removed_global_fields": sorted(existing_globals.keys() - globals_.keys()) if globals_ is not None else [],
+            "plugins": sum(source["type"] == 3 for source in validated),
+            "relative_paths": relative_references(body.config),
+            "note": "同标识的源会覆盖，其他源会保留。只更新草稿，不会自动发布。",
+        }
 
     @api.get("/export")
     def export(request: Request):
         with store(request).connect() as connection:
+            connection.execute("BEGIN")
             sources = [json.loads(row[0]) for row in connection.execute("SELECT body FROM sources ORDER BY id")]
-        return JSONResponse({"version": 1, "sources": sources}, headers={"Content-Disposition": 'attachment; filename="boxapi-sources.json"'})
+            globals_ = json.loads(connection.execute("SELECT value FROM settings WHERE key='tvbox_globals'").fetchone()[0])
+        return JSONResponse({"version": 2, "sources": sources, "tvbox": globals_}, headers={"Content-Disposition": 'attachment; filename="boxapi-sources.json"'})
 
     @api.get("/publication")
     def publication(request: Request):
@@ -284,8 +319,10 @@ def create_app(data_dir: str | None = None, admin_password: str | None = None):
     def publish(request: Request):
         database = store(request)
         with database.connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
             sources = [json.loads(row[0]) for row in connection.execute("SELECT body FROM sources WHERE json_extract(body, '$.enabled')=1 ORDER BY json_extract(body, '$.order'), id")]
-            config = {"sites": [ADAPTERS[source["type"]].config(source) for source in sources], "parses": [], "flags": []}
+            config = json.loads(connection.execute("SELECT value FROM settings WHERE key='tvbox_globals'").fetchone()[0])
+            config["sites"] = [published_site(source) for source in sources]
             cursor = connection.execute("INSERT INTO publications(body) VALUES (?)", (json.dumps(config, ensure_ascii=False),))
             version = cursor.lastrowid
             connection.execute("UPDATE settings SET value=? WHERE key='active_publication'", (str(version),))

@@ -1,7 +1,7 @@
 from typing import Literal
 from urllib.parse import urlsplit
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
 class StrictModel(BaseModel):
@@ -22,17 +22,22 @@ def http_url(value: str) -> str:
 
 
 class SourceInput(StrictModel):
-    key: str = Field(pattern=r"^[a-zA-Z0-9_-]{1,80}$")
+    key: str = Field(min_length=1, max_length=160, pattern=r"^[^\x00-\x1f\x7f]+$")
     name: str = Field(min_length=1, max_length=100)
-    api: str = Field(max_length=2048)
+    api: str = Field(min_length=1, max_length=2048)
     group: str = Field(default="默认分组", min_length=1, max_length=60)
     enabled: bool = True
     searchable: bool = True
     order: int = Field(default=0, ge=0, le=1000000)
     notes: str = Field(default="", max_length=1000)
-    type: Literal[1] = 1
+    type: Literal[0, 1, 3] = 1
 
-    _validate_api = field_validator("api")(http_url)
+    @model_validator(mode="after")
+    def validate_api(self):
+        if self.type != 3:
+            http_url(self.api)
+        return self
+
 
 class BatchInput(StrictModel):
     ids: list[int] = Field(min_length=1, max_length=500)
@@ -68,3 +73,12 @@ class PreviewInput(StrictModel):
 
 class LoginInput(StrictModel):
     password: str = Field(min_length=1, max_length=1024)
+
+
+class AdScanInput(StrictModel):
+    playlist_url: str | None = Field(default=None, max_length=2048)
+
+    @field_validator('playlist_url')
+    @classmethod
+    def validate_playlist_url(cls, value):
+        return http_url(value) if value is not None else None

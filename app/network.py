@@ -14,6 +14,18 @@ from app.models import http_url
 REQUEST_HEADERS = {"Accept": "application/json", "User-Agent": "BoxAPI/0.1 (Source health check)"}
 
 
+class UpstreamHTTPError(ValueError):
+    def __init__(self, status, rate_limited=False):
+        self.status = status
+        self.rate_limited = rate_limited or status == 429
+        message = f'上游 HTTP 状态：{status}'
+        if self.rate_limited:
+            message += '（请求限流或公开 API 额度耗尽，请稍后重试）'
+        elif status == 403:
+            message += '（请求被拒绝，可能涉及 WAF、请求头、IP 或访问权限限制）'
+        super().__init__(message)
+
+
 def detection_error(error: Exception) -> str:
     if isinstance(error, aiohttp.ClientConnectorCertificateError):
         return "检测失败：HTTPS 证书校验失败；请检查源证书和系统时间"
@@ -58,9 +70,26 @@ class PublicResolver(AbstractResolver):
         return None
 
 
-async def fetch_json(url: str):
+async def fetch_bytes(url: str):
+    async with asyncio.timeout(20):
+        body, _ = await _fetch_bytes(url)
+        return body
+
+
+async def fetch_manifest(url: str):
+    async with asyncio.timeout(8):
+        body, effective_url = await _fetch_bytes(url, manifest=True)
+    try:
+        return body.decode('utf-8-sig'), effective_url
+    except UnicodeDecodeError as error:
+        raise ValueError('M3U8 清单不是有效的 UTF-8') from error
+
+
+async def _fetch_bytes(url: str, *, manifest=False):
+    limit = 256 * 1024 if manifest else 2_000_000
+    headers = {**REQUEST_HEADERS, 'Accept': 'application/vnd.apple.mpegurl, application/x-mpegURL, text/plain, */*'} if manifest else REQUEST_HEADERS
     connector = aiohttp.TCPConnector(resolver=PublicResolver(), use_dns_cache=False, limit=4)
-    async with aiohttp.ClientSession(connector=connector, timeout=aiohttp.ClientTimeout(total=12), trust_env=False, cookie_jar=aiohttp.DummyCookieJar()) as session:
+    async with aiohttp.ClientSession(connector=connector, timeout=aiohttp.ClientTimeout(total=12, connect=4), trust_env=False, cookie_jar=aiohttp.DummyCookieJar()) as session:
         for attempt in range(4):
             http_url(url)
             hostname = urlsplit(url).hostname
@@ -70,23 +99,27 @@ async def fetch_json(url: str):
                 literal = None
             if literal is not None:
                 check_address(str(literal))
-            async with session.get(url, allow_redirects=False, headers=REQUEST_HEADERS) as response:
+            async with session.get(url, allow_redirects=False, headers=headers) as response:
                 if response.status in (301, 302, 303, 307, 308):
                     if "Location" not in response.headers:
                         raise ValueError("上游重定向缺少地址")
                     url = urljoin(url, response.headers["Location"])
                     continue
                 if response.status != 200:
-                    if response.status == 403:
-                        raise ValueError("上游 HTTP 状态：403（请求被拒绝，可能涉及 WAF、请求头、IP 或访问权限限制）")
-                    raise ValueError(f"上游 HTTP 状态：{response.status}")
+                    raise UpstreamHTTPError(response.status, rate_limited=response.headers.get('X-RateLimit-Remaining') == '0')
                 body = bytearray()
-                async for chunk in response.content.iter_chunked(32768):
+                async for chunk in response.content.iter_chunked(4096 if manifest else 32768):
                     body.extend(chunk)
-                    if len(body) > 2_000_000:
-                        raise ValueError("上游响应超过 2 MB 限制")
-                try:
-                    return json.loads(body)
-                except (ValueError, UnicodeDecodeError) as error:
-                    raise ValueError("上游未返回有效 JSON") from error
+                    if manifest and len(body) >= 11 and body[:12].removeprefix(b'\xef\xbb\xbf').split(b'\n', 1)[0].rstrip(b'\r') != b'#EXTM3U':
+                        raise ValueError('上游未返回 M3U8 清单')
+                    if len(body) > limit:
+                        raise ValueError('清单超过 256 KiB 限制' if manifest else '上游响应超过 2 MB 限制')
+                return bytes(body), url
         raise ValueError("上游重定向次数过多")
+
+
+async def fetch_json(url: str):
+    try:
+        return json.loads(await fetch_bytes(url))
+    except (json.JSONDecodeError, UnicodeDecodeError) as error:
+        raise ValueError("上游未返回有效 JSON") from error

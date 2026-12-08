@@ -1,0 +1,14 @@
+{
+  "filePath": ".spec-workflow/specs/source-automation/requirements.md",
+  "currentVersion": 1,
+  "snapshots": [
+    {
+      "version": 1,
+      "filename": "snapshot-001.json",
+      "timestamp": "2026-12-08T09:46:58.810Z",
+      "trigger": "initial",
+      "approvalId": "approval_1796723218806_7honkcaj0",
+      "approvalTitle": "XML 源、自动发现、失效隔离和成人内容过滤需求确认"
+    }
+  ]
+}

@@ -756,6 +756,15 @@ dialog::backdrop {
 dialog p {
   font-size:12px;
 }
+.import-receipt {
+  border-inline-start:3px solid var(--accent);
+  overflow-wrap:anywhere;
+}
+.import-receipt code {
+  border-radius:4px;
+  background:var(--accent-soft);
+  padding:.1em .3em;
+}
 .dialog-heading {
   display:flex;
   justify-content:space-between;
@@ -824,6 +833,10 @@ textarea {
 #preview-result {
   margin-top:24px;
 }
+.scan-result:not(:empty) { margin-block-start:16px; }
+.scan-samples { list-style:none; padding:0; margin:12px 0 0; }
+.scan-samples li { border-inline-start:2px solid var(--accent); margin-block-start:10px; padding-inline-start:12px; overflow-wrap:anywhere; }
+.scan-samples small { display:block; }
 #preview-result .notice {
   margin-bottom:15px;
 }

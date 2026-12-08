@@ -37,7 +37,19 @@ class Store:
             """)
             connection.execute("INSERT OR IGNORE INTO settings VALUES ('token', ?)", (secrets.token_urlsafe(32),))
             connection.execute("INSERT OR IGNORE INTO settings VALUES ('active_publication', '0')")
+            connection.execute("INSERT OR IGNORE INTO settings VALUES ('tvbox_globals', ?)", ('{"parses":[],"flags":[]}',))
             self.remove_legacy_catalog(connection)
+            self.remove_legacy_automation(connection)
+
+    @staticmethod
+    def remove_legacy_automation(connection):
+        for table in ('candidate_origins', 'candidates', 'visits', 'tasks', 'source_exclusions'):
+            connection.execute(f'DROP TABLE IF EXISTS {table}')
+        connection.execute("DELETE FROM settings WHERE key='automation'")
+        columns = {row['name'] for row in connection.execute('PRAGMA table_info(sources)')}
+        for column in ('failures', 'checked_at', 'last_success', 'quarantine', 'recoverable'):
+            if column in columns:
+                connection.execute(f'ALTER TABLE sources DROP COLUMN {column}')
 
     @staticmethod
     def remove_legacy_catalog(connection):

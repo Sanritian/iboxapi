@@ -1,0 +1,10 @@
+{
+  "id": "approval_1796723565971_4w1cmbqzm",
+  "title": "修订需求：无需用户提供入口的自动联网搜索与爬取（替代上一版审批）",
+  "filePath": ".spec-workflow/specs/source-automation/requirements.md",
+  "type": "document",
+  "status": "pending",
+  "createdAt": "2026-12-08T09:52:45.971Z",
+  "category": "spec",
+  "categoryName": "source-automation"
+}

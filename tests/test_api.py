@@ -57,11 +57,11 @@ def test_reject_bad_source_and_redact_validation(admin, source_body):
         result = admin.post("/api/sources", json={**source_body, "api": value})
         assert result.status_code == 422
         assert "secret" not in result.text
-    assert admin.post("/api/sources", json={**source_body, "type": 3}).status_code == 422
+    assert admin.post("/api/sources", json={**source_body, "type": 9}).status_code == 422
 
 
 def test_import_preview_atomicity_and_export(admin, source_body):
-    config = {"sites": [source_body, {**source_body, "key": "bad", "type": 3}]}
+    config = {"sites": [source_body, {**source_body, "key": "bad", "type": 9}]}
     preview = admin.post("/api/import", json={"config": config}).json()
     assert len(preview["errors"]) == 1
     assert admin.get("/api/overview").json()["total"] == 0

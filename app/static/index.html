@@ -38,7 +38,7 @@
               <div id="source-empty" class="empty" hidden><div class="empty-symbol">▤</div><h3>从第一个影视源开始</h3><p>添加 JSON 采集接口，或导入已有的 TVBox 配置。<br>这里不会预置来源不明的影视源。</p><button class="primary" data-action="add-source">＋ 添加影视源</button></div>
               <footer class="pagination"><span id="page-info">正在加载…</span><div><button class="secondary" data-action="previous-page" id="previous-page" aria-label="上一页">←</button><button class="secondary" data-action="next-page" id="next-page" aria-label="下一页">→</button></div></footer>
             </div>
-            <p class="footnote">支持 type=1 JSON 采集源 · 接口可用不代表实际播放已验证 · 不执行外部爬虫或插件</p>
+            <p class="footnote">支持 type=1 JSON / type=0 XML 采集源 · 接口可用不代表实际播放已验证 · 不执行外部爬虫或插件</p>
           </div><aside class="publish-rail">
             <div class="panel publishing-card"><span class="eyebrow">TO YOUR SCREEN</span><h2>一个地址，<br>连接你的电视。</h2><div class="route-map"><div><span class="route-node">▤</span><section><strong>源库草稿</strong><small id="draft-label">0 个启用源</small></section></div><div class="route-connector">发布快照 ↓</div><div><span class="route-node filled">↗</span><section><strong>TVBox 配置</strong><small id="active-label">尚未发布</small></section></div></div><button class="primary full" data-action="publish">发布当前配置</button><button class="secondary full" data-action="copy-feed">复制订阅地址</button><p>源库更新不会影响已发布版本。<br>确认后发布，也可以随时回滚。</p></div>
             <div class="rule-note"><span>⌁</span><h3>广告规则，先预览再判断。</h3><p>按源保存地址特征，查看命中分片与时长。当前不自动修改电视端播放，避免误删正片。</p><button class="text-button" data-view="rules">查看广告规则 →</button></div>
@@ -50,11 +50,38 @@
       </div>
     </main>
   </div>
-  <dialog id="source-dialog"><form id="source-form"><header class="dialog-heading"><div><span class="eyebrow">SOURCE SETTINGS</span><h2 id="source-dialog-title">添加影视源</h2></div><button type="button" data-close class="icon-button" aria-label="关闭">×</button></header><input name="id" type="hidden"><div class="form-grid"><label>源名称<input name="name" required maxlength="100" placeholder="例如：我的纪录片源"></label><label>唯一标识<input name="key" required pattern="[a-zA-Z0-9_\-]{1,80}" maxlength="80" placeholder="自动生成，也可手动修改" aria-describedby="source-key-help"></label><label class="span-two">JSON 采集接口地址<input name="api" type="url" required maxlength="2048" placeholder="https://你的源地址/api.php/provide/vod/"></label><label>分组<input name="group" value="默认分组" required maxlength="60" list="known-groups"></label><label>排序（越小越靠前）<input name="order" type="number" value="0" min="0" max="1000000" required></label><label class="span-two">备注<textarea name="notes" maxlength="1000" rows="2" placeholder="来源、维护说明或使用限制"></textarea></label><label class="checkbox-label"><input name="enabled" type="checkbox" checked>启用这个源</label><label class="checkbox-label"><input name="searchable" type="checkbox" checked>允许搜索</label></div><p id="source-key-help" class="muted">唯一标识已自动生成，可手动修改；修改源名称不会改变标识。</p><p class="muted">当前支持 type=1；新增或编辑后，需要重新发布才会出现在电视端配置中。</p><footer class="dialog-footer"><button type="button" class="secondary" data-close>取消</button><button type="submit" class="primary">保存影视源</button></footer></form></dialog>
+  <dialog id="source-dialog"><form id="source-form">
+    <header class="dialog-heading"><div><span class="eyebrow">SOURCE SETTINGS</span><h2 id="source-dialog-title">添加影视源</h2></div><button type="button" data-close class="icon-button" aria-label="关闭">×</button></header>
+    <input name="id" type="hidden">
+    <div class="form-grid">
+      <label>源名称<input name="name" required maxlength="100" placeholder="例如：我的纪录片源"></label>
+      <label>唯一标识<input name="key" required maxlength="160" placeholder="自动生成，也可手动修改" aria-describedby="source-key-help"></label>
+      <label class="span-two">源类型<select name="type"><option value="1">JSON · type=1</option><option value="0">XML · type=0</option><option value="3">插件 · type=3</option></select></label>
+      <label class="span-two"><span id="source-api-label">采集接口地址</span><input name="api" type="url" required maxlength="2048" placeholder="https://example.com/api.php/provide/vod/"></label>
+      <label>分组<input name="group" value="默认分组" required maxlength="60" list="known-groups"></label>
+      <label>排序（越小越靠前）<input name="order" type="number" value="0" min="0" max="1000000" required></label>
+      <label class="span-two">备注<textarea name="notes" maxlength="1000" rows="2" placeholder="来源、维护说明或使用限制"></textarea></label>
+      <label class="checkbox-label"><input name="enabled" type="checkbox" checked>启用这个源</label>
+      <label class="checkbox-label"><input name="searchable" type="checkbox" checked>允许搜索</label>
+    </div>
+    <p id="source-key-help" class="muted">修改源名称不会改变标识。保存后需要重新发布。</p>
+    <p id="source-plugin-help" class="muted" hidden>插件由 TVBox 客户端加载。需要额外参数的插件请用完整配置导入；编辑基础字段不会丢失已有参数。</p>
+    <footer class="dialog-footer"><button type="button" class="secondary" data-close>取消</button><button type="submit" class="primary">保存影视源</button></footer>
+  </form></dialog>
   <datalist id="known-groups"></datalist>
-  <dialog id="import-dialog"><form id="import-form"><header class="dialog-heading"><div><span class="eyebrow">IMPORT SOURCES</span><h2>导入源配置</h2></div><button type="button" data-close class="icon-button" aria-label="关闭">×</button></header><p>支持 TVBox 的 sites 数组或本系统导出的 sources 数组。相同 key 会覆盖已有源；不会执行 spider 或插件。</p><label>选择 JSON 文件（最多 2 MB）<input type="file" id="import-file" accept=".json,application/json"></label><label>或粘贴配置 JSON<textarea id="import-json" rows="10" required spellcheck="false" placeholder='{"sites": [{"key": "my-source", "name": "我的源", "type": 1, "api": "https://example.com/api"}]}'></textarea></label><div id="import-result" class="notice" hidden></div><footer class="dialog-footer"><button type="submit" class="secondary">检查导入内容</button><button type="button" class="primary" data-action="apply-import" id="apply-import" disabled>确认导入</button></footer></form></dialog>
+  <dialog id="import-dialog"><form id="import-form"><header class="dialog-heading"><div><span class="eyebrow">IMPORT CONFIGURATION</span><h2>导入源配置</h2></div><button type="button" data-close class="icon-button" aria-label="关闭">×</button></header><p>导入 TVBox 单仓配置（<code>sites</code>）或 BoxAPI 备份（<code>sources</code>）。预览会列出站源覆盖和全局配置变更。</p><label>选择 JSON 文件（最多 2 MB）<input type="file" id="import-file" accept=".json,application/json"></label><label>或粘贴配置 JSON<textarea id="import-json" rows="10" required spellcheck="false" placeholder='{"sites": [{"key": "my-source", "name": "我的源", "type": 1, "api": "https://example.com/api"}]}'></textarea></label><div id="import-result" class="notice import-receipt" aria-live="polite" hidden></div><footer class="dialog-footer"><button type="submit" class="secondary">检查导入内容</button><button type="button" class="primary" data-action="apply-import" id="apply-import" disabled>确认导入</button></footer></form></dialog>
   <dialog id="rule-dialog"><form id="rule-form"><header class="dialog-heading"><div><span class="eyebrow">AD RULE / PREVIEW ONLY</span><h2>创建源专属规则</h2></div><button type="button" data-close class="icon-button" aria-label="关闭">×</button></header><input name="source_id" type="hidden"><p id="rule-source-name" class="notice"></p><label>规则名称<input name="name" required maxlength="100" placeholder="例如：已确认的广告目录"></label><label>广告分片地址特征（每行一条）<textarea name="patterns" rows="4" required placeholder="/confirmed-ad-folder/"></textarea></label><p class="muted">按完整分片地址做大小写敏感的包含匹配。只填写你已确认的特征；不根据分片时长或不连续标记推断广告。</p><label>最大允许删除时长占比（%）<input name="ratio" type="number" min="1" max="50" value="20" required></label><footer class="dialog-footer"><button type="button" class="secondary" data-close>取消</button><button type="submit" class="primary">保存预览规则</button></footer></form></dialog>
   <dialog id="preview-dialog" class="wide-dialog"><form id="preview-form"><header class="dialog-heading"><div><span class="eyebrow">MANIFEST INSPECTOR</span><h2>查看规则命中</h2></div><button type="button" data-close class="icon-button" aria-label="关闭">×</button></header><input name="rule_id" type="hidden"><p id="preview-rule-name" class="muted"></p><label>清单的原始地址（用于补全相对路径）<input name="base_url" type="url" required placeholder="https://example.com/video/index.m3u8"></label><label>M3U8 原文<textarea name="manifest" rows="9" required spellcheck="false" placeholder="#EXTM3U"></textarea></label><button class="primary" type="submit">分析分片</button><div id="preview-result" hidden></div></form></dialog>
+  <dialog id="ad-scan-dialog" aria-labelledby="ad-scan-title">
+    <form id="ad-scan-form">
+      <header class="dialog-heading"><div><span class="eyebrow">MANIFEST SPOT CHECK</span><h2 id="ad-scan-title">广告抽查</h2></div><button type="button" data-close class="icon-button" aria-label="关闭">×</button></header>
+      <p id="ad-scan-source" class="muted"></p>
+      <label><span id="ad-scan-url-label">点播 M3U8 地址</span><input name="playlist_url" type="url" maxlength="2048" placeholder="https://example.com/video/index.m3u8" aria-describedby="ad-scan-help"></label>
+      <p id="ad-scan-help" class="muted"></p>
+      <footer class="dialog-footer"><span class="muted">只读取清单，不下载视频分片。</span><button class="primary" type="submit">开始抽查</button></footer>
+      <div id="ad-scan-result" class="scan-result" role="status" aria-live="polite"></div>
+    </form>
+  </dialog>
   <div id="toast" class="toast" role="status" hidden></div>
 </body>
 </html>

@@ -3,6 +3,18 @@ const element = (id) => document.getElementById(id);
 const escapeHtml = (value) => String(value ?? '').replace(/[&<>"']/g, (character) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[character]));
 const labels = { sources: ['影视源库', 'SOURCE LIBRARY', '你的影视源，一处管理。', '整理、检测、发布。让电视端只需要一个配置地址。'], rules: ['广告规则', 'AD RULE WORKSPACE', '先看清命中，再决定过滤。', '每条规则绑定一个源，保留可解释、可回退的处理边界。'], publication: ['配置发布', 'CONFIGURATION RELEASES', '让配置更新，有迹可循。', '草稿与发布分离。维护源库时，不打扰正在看电视的人。'], events: ['操作记录', 'ACTIVITY LOG', '每一次维护，都有记录。', '查看源变更、发布版本和广告规则预览记录。'] };
 let toastTimer;
+let scanDialogId = 0;
+const sourceTypeSelect = element('source-form').elements.type;
+
+function updateSourceType() {
+  const plugin = sourceTypeSelect.value === '3';
+  const api = element('source-form').elements.api;
+  api.type = plugin ? 'text' : 'url';
+  element('source-api-label').textContent = plugin ? '插件入口' : '采集接口地址';
+  api.placeholder = plugin ? '例如：csp_Example' : 'https://example.com/api.php/provide/vod/';
+  element('source-plugin-help').hidden = !plugin;
+}
+sourceTypeSelect.addEventListener('change', updateSourceType);
 
 function notify(message, failure = false) {
   const toast = element('toast');
@@ -85,6 +97,20 @@ async function loadSources() {
   renderSelection();
   element('source-rows').innerHTML = result.items.map((source) => `<tr><td class="check-cell"><input type="checkbox" data-select="${source.id}" aria-label="选择 ${escapeHtml(source.name)}"></td><td><div class="source-name"><span class="source-icon">JSON</span><div><strong title="${escapeHtml(source.name)}">${escapeHtml(source.name)}</strong><small title="${escapeHtml(safeHost(source.api))}">${escapeHtml(safeHost(source.api))}</small></div></div></td><td><span class="group-tag">${escapeHtml(source.group)}</span></td><td><span class="badge ${source.enabled ? '' : 'off'}">${source.enabled ? '● 已启用' : '○ 已停用'}</span><small class="health-text" title="${escapeHtml(source.health)}">${escapeHtml(source.health)}</small></td><td><div class="row-actions"><button data-action="edit-source" data-id="${source.id}">编辑</button><button data-action="check-source" data-id="${source.id}">检测</button><button data-action="add-rule" data-id="${source.id}">规则</button><button data-action="delete-source" data-id="${source.id}" class="danger">删除</button></div></td></tr>`).join('');
   element('source-empty').hidden = result.total > 0;
+  element('source-rows').querySelectorAll('.source-icon').forEach((icon, index) => {
+    const source = result.items[index];
+    icon.textContent = ({ 0: 'XML', 1: 'JSON', 3: '插件' })[source.type];
+    const check = icon.closest('tr').querySelector('[data-action="check-source"]');
+    const scan = document.createElement('button');
+    scan.dataset.action = 'ad-scan';
+    scan.dataset.id = source.id;
+    scan.textContent = '广告抽查';
+    check.after(scan);
+    if (source.type === 3) {
+      check.disabled = true;
+      check.title = '请在 TVBox 客户端验证插件源';
+    }
+  });
   element('source-empty').querySelector('h3').textContent = state.overview?.total ? '没有匹配的影视源' : '从第一个影视源开始';
   element('source-empty').querySelector('p').textContent = state.overview?.total ? '换一个关键词或分组再试试，也可以添加新的影视源。' : '添加 JSON 采集接口，或导入已有的 TVBox 配置。这里不会预置来源不明的影视源。';
   element('page-info').textContent = `共 ${result.total} 个源 · 第 ${state.page} / ${Math.max(1, Math.ceil(result.total / 25))} 页`;
@@ -130,13 +156,14 @@ function sourceDialog(source = null) {
   form.reset();
   form.elements.id.value = source?.id || '';
   if (source) {
-    ['name', 'key', 'api', 'group', 'order', 'notes'].forEach((field) => { form.elements[field].value = source[field]; });
+    ['name', 'key', 'api', 'group', 'order', 'notes', 'type'].forEach((field) => { form.elements[field].value = source[field]; });
     ['enabled', 'searchable'].forEach((field) => { form.elements[field].checked = source[field]; });
   } else {
     const randomBytes = crypto.getRandomValues(new Uint8Array(16));
     form.elements.key.value = `source_${Array.from(randomBytes, (value) => value.toString(16).padStart(2, '0')).join('')}`;
   }
   element('source-dialog-title').textContent = source ? '编辑影视源' : '添加影视源';
+  updateSourceType();
   element('source-dialog').showModal();
 }
 
@@ -154,6 +181,19 @@ async function action(name, id) {
     const result = await post(`/api/sources/${id}/check`);
     notify(`${source.name}：${result.health}。实际播放仍需客户端验证。`);
     await loadSources();
+  }
+  if (name === 'ad-scan') {
+    const form = element('ad-scan-form');
+    form.reset();
+    form.dataset.sourceId = id;
+    scanDialogId += 1;
+    const plugin = source.type === 3;
+    form.elements.playlist_url.required = plugin;
+    element('ad-scan-source').textContent = source.name;
+    element('ad-scan-url-label').textContent = plugin ? '点播 M3U8 地址（必填）' : '点播 M3U8 地址（选填）';
+    element('ad-scan-help').textContent = plugin ? '在 TVBox 播放后填入实际媒体清单地址；不会运行插件。' : '留空时，抽查首页最多两部影片，每部只查一条线路的一个剧集。';
+    element('ad-scan-result').textContent = '';
+    element('ad-scan-dialog').showModal();
   }
   if (name === 'previous-page' || name === 'next-page') { state.page += name === 'next-page' ? 1 : -1; await loadSources(); }
   if (name === 'clear-selection') { state.selected.clear(); document.querySelectorAll('[data-select]').forEach((input) => { input.checked = false; }); renderSelection(); }
@@ -256,18 +296,26 @@ onSubmit('login-form', async (form) => {
 onSubmit('source-form', async (form) => {
   const values = Object.fromEntries(new FormData(form));
   const id = values.id; delete values.id;
-  values.order = Number(values.order); values.enabled = form.elements.enabled.checked; values.searchable = form.elements.searchable.checked; values.type = 1;
+  values.order = Number(values.order); values.enabled = form.elements.enabled.checked; values.searchable = form.elements.searchable.checked; values.type = Number(values.type);
   await api(id ? `/api/sources/${id}` : '/api/sources', { method: id ? 'PUT' : 'POST', body: JSON.stringify(values) });
   element('source-dialog').close(); await refreshMeta(); await loadSources(); notify('影视源已保存，发布后同步到电视端配置');
 });
 
 onSubmit('import-form', async () => {
   state.importConfig = null; element('apply-import').disabled = true;
+  const input = element('import-json');
+  const text = input.value;
+  element('import-result').hidden = true;
   let config;
-  try { config = JSON.parse(element('import-json').value); } catch { throw new Error('JSON 格式有误，请检查引号、逗号和括号'); }
+  try { config = JSON.parse(text); } catch { throw new Error('JSON 格式有误，请检查引号、逗号和括号'); }
   const result = await post('/api/import', { config });
+  if (input.value !== text || !element('import-dialog').open) return;
+  const fields = (names) => names.length ? names.map((name) => `<code>${escapeHtml(name)}</code>`).join(' ') : '无';
+  const globals = result.global_fields === null
+    ? '<p>继续使用现有全局配置。</p>'
+    : `<p>替换全局配置：${fields(result.global_fields)}</p>${result.removed_global_fields.length ? `<p class="danger">将移除：${fields(result.removed_global_fields)}</p>` : ''}`;
   element('import-result').hidden = false;
-  element('import-result').innerHTML = `<strong>新增 ${result.created} 个，覆盖 ${result.updated} 个，错误 ${result.errors.length} 项</strong><p>${escapeHtml(result.note)}</p>${result.errors.slice(0, 30).map((error) => `<p class="danger">第 ${error.index} 项：${escapeHtml(error.message)}</p>`).join('')}`;
+  element('import-result').innerHTML = `<strong>${result.format === 'tvbox' ? 'TVBox 单仓' : 'BoxAPI 备份'} · 新增 ${result.created} · 覆盖 ${result.updated} · 错误 ${result.errors.length}</strong>${globals}${result.plugins ? `<p>含 ${result.plugins} 个插件源。请只发布可信配置；插件由客户端加载。</p>` : ''}${result.relative_paths ? '<p class="danger">检测到相对路径。迁移到新地址前，请确认插件或资源路径仍可访问。</p>' : ''}<p>${escapeHtml(result.note)}</p>${result.errors.slice(0, 30).map((error) => `<p class="danger">第 ${error.index} 项：${escapeHtml(error.message)}</p>`).join('')}`;
   if (!result.errors.length) { state.importConfig = config; element('apply-import').disabled = false; }
 });
 
@@ -276,6 +324,23 @@ onSubmit('rule-form', async (form) => {
   const id = form.dataset.ruleId;
   await api(id ? `/api/rules/${id}` : '/api/rules', { method: id ? 'PUT' : 'POST', body: JSON.stringify(body) });
   element('rule-dialog').close(); await switchView('rules'); notify('规则已保存，仅用于预览，不会自动修改播放');
+});
+
+onSubmit('ad-scan-form', async (form) => {
+  const dialogId = scanDialogId;
+  const output = element('ad-scan-result');
+  const input = form.elements.playlist_url;
+  const playlistUrl = input.value.trim();
+  const status = { clues: '发现线索', no_clues: '未发现线索', unavailable: '无法检测' };
+  output.textContent = '正在抽查，最多等待 30 秒…';
+  input.readOnly = true;
+  try {
+    const result = await post(`/api/sources/${form.dataset.sourceId}/ad-scan`, { playlist_url: playlistUrl || null });
+    if (dialogId !== scanDialogId || !element('ad-scan-dialog').open) return;
+    output.innerHTML = `<div class="notice"><strong>${status[result.status]}</strong><p>${result.pattern_count ? `已检查 ${result.pattern_count} 条地址特征及插播标记。` : '本源没有地址特征规则，只检查插播标记。'}未发现线索不代表无广告。</p></div><ul class="scan-samples">${result.samples.map((sample) => `<li><strong>${escapeHtml([sample.title, sample.episode, sample.route].filter(Boolean).join(' · '))}</strong><small>${status[sample.status]} · ${sample.reason ? escapeHtml(sample.reason) : `检查 ${sample.segment_count} 个分片，命中 ${sample.matched_count} 个（${sample.matched_seconds == null ? '时长未知' : `清单标注 ${sample.matched_seconds.toFixed(1)} 秒`}），插播标记 ${sample.marker_count} 个`}</small></li>`).join('')}</ul>`;
+  } catch (error) {
+    if (dialogId === scanDialogId && element('ad-scan-dialog').open) output.textContent = error.message || '抽查失败，请重试';
+  } finally { input.readOnly = false; }
 });
 
 onSubmit('preview-form', async (form) => {
