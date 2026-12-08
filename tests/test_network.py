@@ -1,0 +1,87 @@
+import asyncio
+import errno
+import socket
+from types import SimpleNamespace
+
+import aiohttp
+import pytest
+
+from app.network import PublicResolver, check_address, detection_error, fetch_json
+
+
+@pytest.mark.parametrize("address", ["127.0.0.1", "10.0.0.1", "192.168.1.1", "172.16.0.1", "169.254.169.254", "0.0.0.0", "224.0.0.1", "::1", "fc00::1", "fe80::1", "::ffff:127.0.0.1"])
+def test_private_addresses_are_blocked(address):
+    with pytest.raises(ValueError):
+        check_address(address)
+
+
+def test_public_address_allowed():
+    check_address("8.8.8.8")
+    check_address("2606:4700:4700::1111")
+
+
+def test_dns_results_are_validated_before_connection(monkeypatch):
+    async def run():
+        async def records(*args, **kwargs):
+            return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", 80))]
+        monkeypatch.setattr(asyncio.get_running_loop(), "getaddrinfo", records)
+        with pytest.raises(ValueError):
+            await PublicResolver().resolve("attacker.example", 80)
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("status", [200, 403])
+def test_fetch_uses_application_identity_and_explains_forbidden(monkeypatch, status):
+    class Content:
+        async def iter_chunked(self, size):
+            yield b'{"list": []}'
+
+    class Response:
+        headers = {}
+        content = Content()
+
+        async def __aenter__(self):
+            self.status = status
+            return self
+
+        async def __aexit__(self, *args):
+            return None
+
+    class Session:
+        def __init__(self, **kwargs):
+            self.connector = kwargs["connector"]
+            assert kwargs["trust_env"] is False
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            await self.connector.close()
+
+        def get(self, url, **kwargs):
+            assert kwargs["headers"]["User-Agent"] == "BoxAPI/0.1 (Source health check)"
+            assert kwargs["allow_redirects"] is False
+            return Response()
+
+    monkeypatch.setattr("app.network.aiohttp.ClientSession", Session)
+    if status == 200:
+        assert asyncio.run(fetch_json("https://example.com/api")) == {"list": []}
+    else:
+        with pytest.raises(ValueError, match="403.*WAF"):
+            asyncio.run(fetch_json("https://example.com/api"))
+
+
+@pytest.mark.parametrize(("error", "expected"), [
+    (ConnectionResetError(errno.ECONNRESET, "reset"), "连接被重置"),
+    (aiohttp.ClientConnectorError(SimpleNamespace(), ConnectionResetError(errno.ECONNRESET, "reset")), "连接被重置"),
+    (aiohttp.ClientOSError(errno.ECONNRESET, "reset"), "连接被重置"),
+    (ConnectionRefusedError(errno.ECONNREFUSED, "refused"), "连接被拒绝"),
+    (socket.gaierror(-2, "name not known"), "DNS 解析失败"),
+    (TimeoutError(), "请求超时"),
+    (aiohttp.ServerDisconnectedError(), "提前断开"),
+    (RuntimeError("https://secret.example/?token=PRIVATE"), "响应处理异常"),
+])
+def test_detection_error_classifies_without_exposing_sensitive_details(error, expected):
+    message = detection_error(error)
+    assert expected in message
+    assert "PRIVATE" not in message

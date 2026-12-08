@@ -1,0 +1,173 @@
+import json
+
+from fastapi.testclient import TestClient
+
+from app.main import create_app
+from tests.conftest import PASSWORD
+
+
+def test_health_and_login(client):
+    assert client.get("/healthz").json() == {"status": "ok"}
+    assert client.get("/api/sources").status_code == 401
+    assert client.post("/auth/login", json={"password": "wrong-password"}).status_code == 401
+    result = client.post("/auth/login", json={"password": PASSWORD})
+    assert result.status_code == 200
+    assert "HttpOnly" in result.headers["set-cookie"]
+    assert "SameSite=strict" in result.headers["set-cookie"]
+    assert client.get("/api/session").status_code == 200
+    assert client.post("/api/logout").status_code == 200
+    assert client.get("/api/session").status_code == 401
+
+
+def test_csrf_and_security_headers(client):
+    client.headers.pop("X-BoxAPI")
+    assert client.post("/auth/login", json={"password": PASSWORD}).status_code == 403
+    response = client.get("/")
+    assert response.status_code == 200
+    assert "frame-ancestors 'none'" in response.headers["content-security-policy"]
+    assert response.headers["cache-control"] == "no-store"
+
+
+def test_login_rate_limit(client):
+    for attempt in range(10):
+        assert client.post("/auth/login", json={"password": "not-the-password"}).status_code == 401
+    assert client.post("/auth/login", json={"password": PASSWORD}).status_code == 429
+
+
+def test_source_crud_search_and_batch(admin, source_body):
+    created = admin.post("/api/sources", json=source_body)
+    assert created.status_code == 201
+    source_id = created.json()["id"]
+    assert admin.post("/api/sources", json=source_body).status_code == 409
+    assert admin.get("/api/sources", params={"q": "纪录", "group": "纪录片"}).json()["total"] == 1
+    assert admin.get("/api/sources", params={"q": "%' OR 1=1 --"}).json()["total"] == 0
+    assert admin.get("/api/sources?size=101").status_code == 422
+    assert admin.post("/api/sources/batch", json={"ids": [source_id], "enabled": False}).status_code == 200
+    assert admin.get("/api/overview").json()["enabled"] == 0
+    assert admin.post("/api/sources/batch", json={"ids": [source_id, 999], "enabled": True}).status_code == 404
+    assert admin.get("/api/overview").json()["enabled"] == 0
+    source_body["name"] = "更新后的名字"
+    assert admin.put(f"/api/sources/{source_id}", json=source_body).status_code == 200
+    assert admin.delete(f"/api/sources/{source_id}").status_code == 200
+    assert admin.get("/api/overview").json()["total"] == 0
+
+
+def test_reject_bad_source_and_redact_validation(admin, source_body):
+    for value in ["file:///etc/passwd", "http://user:secret@example.com", "https://example.com/#fragment", "https://example.com:bad/api"]:
+        result = admin.post("/api/sources", json={**source_body, "api": value})
+        assert result.status_code == 422
+        assert "secret" not in result.text
+    assert admin.post("/api/sources", json={**source_body, "type": 3}).status_code == 422
+
+
+def test_import_preview_atomicity_and_export(admin, source_body):
+    config = {"sites": [source_body, {**source_body, "key": "bad", "type": 3}]}
+    preview = admin.post("/api/import", json={"config": config}).json()
+    assert len(preview["errors"]) == 1
+    assert admin.get("/api/overview").json()["total"] == 0
+    assert admin.post("/api/import", json={"config": config, "apply": True}).status_code == 422
+    assert admin.get("/api/overview").json()["total"] == 0
+    config = {"sites": [source_body]}
+    assert admin.post("/api/import", json={"config": config, "apply": True}).json()["created"] == 1
+    assert admin.post("/api/import", json={"config": config}).json()["updated"] == 1
+    exported = admin.get("/api/export").json()
+    assert exported["sources"][0]["name"] == source_body["name"]
+    assert "token" not in exported
+    duplicate = {"sites": [source_body, source_body]}
+    assert admin.post("/api/import", json={"config": duplicate, "apply": True}).status_code == 422
+
+
+def test_publication_snapshot_rollback_and_token(admin, source_body):
+    assert admin.get("/tvbox/invalid.json").status_code == 404
+    path = admin.get("/api/publication").json()["path"]
+    assert admin.get(path).status_code == 404
+    source_id = admin.post("/api/sources", json=source_body).json()["id"]
+    first = admin.post("/api/publication").json()["version"]
+    first_feed = admin.get(path).json()
+    assert first_feed["sites"][0]["api"] == source_body["api"]
+    assert first_feed["sites"][0]["type"] == 1
+    admin.delete(f"/api/sources/{source_id}")
+    assert admin.get(path).json() == first_feed
+    admin.post("/api/publication")
+    assert admin.get(path).json()["sites"] == []
+    assert admin.post(f"/api/publication/{first}/restore").status_code == 200
+    assert admin.get(path).json() == first_feed
+    assert admin.get("/api/overview").json()["total"] == 0
+    admin.post("/api/publication/rotate")
+    assert admin.get(path).status_code == 404
+    assert admin.get(admin.get("/api/publication").json()["path"]).json() == first_feed
+
+
+def test_rules_preview_and_cascade(admin, source_body):
+    source_id = admin.post("/api/sources", json=source_body).json()["id"]
+    rule = {"source_id": source_id, "name": "已确认目录", "patterns": ["/ads/"], "max_removed_ratio": 0.5}
+    result = admin.post("/api/rules", json=rule)
+    assert result.status_code == 201
+    rule_id = result.json()["id"]
+    assert admin.put(f"/api/rules/{rule_id}", json={**rule, "name": "已更新规则"}).status_code == 200
+    assert admin.get("/api/rules").json()[0]["name"] == "已更新规则"
+    manifest = "#EXTM3U\n#EXT-X-TARGETDURATION:10\n#EXTINF:10,\nmain.ts\n#EXTINF:2,\nads/ad.ts\n#EXTINF:10,\nend.ts\n#EXT-X-ENDLIST"
+    result = admin.post("/api/preview", json={"rule_id": rule_id, "base_url": "https://example.com/index.m3u8", "manifest": manifest}).json()
+    assert result["safe"]
+    assert result["matched_seconds"] == 2
+    assert not result["automatic_playback_filtering"]
+    assert "ads/ad.ts" not in result["manifest"]
+    admin.delete(f"/api/sources/{source_id}")
+    assert admin.get("/api/rules").json() == []
+
+
+def test_check_blocks_private_addresses(admin, source_body):
+    created = admin.post("/api/sources", json={**source_body, "api": "http://127.0.0.1:1234/api"}).json()
+    result = admin.post(f"/api/sources/{created['id']}/check")
+    assert result.status_code == 200
+    assert "不允许访问" in result.json()["health"]
+    assert not result.json()["playback_verified"]
+
+
+def test_check_reports_connection_reset(admin, source_body, monkeypatch):
+    async def reset(source):
+        raise ConnectionResetError(104, "Connection reset by peer")
+    monkeypatch.setattr("app.main.ADAPTERS", {1: type("ResetAdapter", (), {"check": staticmethod(reset)})()})
+    source_id = admin.post("/api/sources", json=source_body).json()["id"]
+    response = admin.post(f"/api/sources/{source_id}/check")
+    assert response.status_code == 200
+    assert "连接被重置" in response.json()["health"]
+    assert admin.get("/api/sources").json()["items"][0]["health"] == response.json()["health"]
+
+
+def test_large_input_is_rejected(admin):
+    response = admin.post("/api/import", content=json.dumps({"config": {"payload": "x" * 2_000_001}}))
+    assert response.status_code == 413
+
+
+def test_bulk_pagination(admin, source_body):
+    entries = [{**source_body, "key": f"source-{index}", "order": index, "name": f"源 {index}"} for index in range(120)]
+    assert admin.post("/api/import", json={"config": {"sources": entries}, "apply": True}).status_code == 200
+    result = admin.get("/api/sources?page=2&size=25").json()
+    assert result["total"] == 120
+    assert len(result["items"]) == 25
+    assert result["items"][0]["key"] == "source-25"
+
+
+def test_persistence_and_session_invalidation(tmp_path, source_body):
+    with TestClient(create_app(str(tmp_path), PASSWORD)) as first:
+        first.headers["X-BoxAPI"] = "1"
+        first.post("/auth/login", json={"password": PASSWORD})
+        first.post("/api/sources", json=source_body)
+        first.post("/api/publication")
+        path = first.get("/api/publication").json()["path"]
+        cookie = first.cookies.get("boxapi_session")
+    with TestClient(create_app(str(tmp_path), PASSWORD)) as second:
+        second.cookies.set("boxapi_session", cookie)
+        assert second.get("/api/session").status_code == 401
+        assert second.get(path).json()["sites"][0]["key"] == "demo"
+
+
+def test_five_thousand_source_import(admin, source_body):
+    entries = [{**source_body, "key": f"bulk-{index}", "order": index} for index in range(5000)]
+    response = admin.post("/api/import", json={"config": {"sources": entries}, "apply": True})
+    assert response.status_code == 200
+    assert response.json()["created"] == 5000
+    last_page = admin.get("/api/sources?page=200&size=25").json()
+    assert last_page["total"] == 5000
+    assert last_page["items"][-1]["key"] == "bulk-4999"
