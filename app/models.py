@@ -49,6 +49,10 @@ class ImportInput(StrictModel):
     apply: bool = False
 
 
+class SubscriptionInput(StrictModel):
+    url: str = Field(min_length=1, max_length=2048)
+
+
 class RuleInput(StrictModel):
     name: str = Field(min_length=1, max_length=100)
     source_id: int

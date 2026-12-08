@@ -1,4 +1,7 @@
+import base64
+import binascii
 import json
+import re
 
 from app.adapters import ADAPTERS
 from app.models import SourceInput
@@ -6,6 +9,32 @@ from app.models import SourceInput
 
 CORE_FIELDS = ("key", "name", "type", "api", "searchable")
 MANAGEMENT_FIELDS = {"enabled", "group", "order", "notes", "kind"}
+JSON_STRING = r'"(?:\\[^\r\n]|[^"\\\r\n])*"'
+JSON_COMMENT = re.compile(rf'({JSON_STRING})|//[^\r\n]*|/\*[\s\S]*?\*/')
+JSON_TRAILING_COMMA = re.compile(rf'({JSON_STRING})|,(?=\s*[\]}}])')
+
+
+def decode_subscription(body):
+    if body.startswith(b'\xff\xd8'):
+        _, end, trailer = body.rpartition(b'\xff\xd9')
+        prefix = b'wfjcmOLz**'
+        trailer = trailer.strip()
+        if not end or not trailer.startswith(prefix):
+            raise ValueError("图片不包含受支持的 TVBox 订阅配置")
+        try:
+            body = base64.b64decode(trailer[len(prefix):], validate=True)
+        except binascii.Error as error:
+            raise ValueError("订阅配置的 Base64 数据无效") from error
+    try:
+        text = body.decode('utf-8-sig')
+        text = JSON_COMMENT.sub(lambda match: match[1] or ' ', text)
+        text = JSON_TRAILING_COMMA.sub(lambda match: match[1] or '', text)
+        config = json.loads(text)
+    except (ValueError, RecursionError) as error:
+        raise ValueError("订阅未返回有效的 TVBox JSON 配置") from error
+    if not isinstance(config, dict):
+        raise ValueError("订阅配置必须是 JSON 对象")
+    return config
 
 
 def config_parts(config):
@@ -73,6 +102,9 @@ def relative_references(value):
     while pending:
         item = pending.pop()
         if isinstance(item, dict):
+            cloud_drive = item.get('Cloud-drive')
+            if isinstance(cloud_drive, str) and cloud_drive and ':' not in cloud_drive:
+                return True
             pending.extend(item.values())
         elif isinstance(item, list):
             pending.extend(item)

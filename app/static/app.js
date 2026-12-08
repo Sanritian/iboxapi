@@ -1,4 +1,5 @@
 const state = { view: 'sources', page: 1, sourceTotal: 0, sources: [], selected: new Set(), rules: [], publication: null, overview: null, importConfig: null, preview: null, loadId: 0 };
+let importRevision = 0;
 const element = (id) => document.getElementById(id);
 const escapeHtml = (value) => String(value ?? '').replace(/[&<>"']/g, (character) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[character]));
 const labels = { sources: ['影视源库', 'SOURCE LIBRARY', '你的影视源，一处管理。', '整理、检测、发布。让电视端只需要一个配置地址。'], rules: ['广告规则', 'AD RULE WORKSPACE', '先看清命中，再决定过滤。', '每条规则绑定一个源，保留可解释、可回退的处理边界。'], publication: ['配置发布', 'CONFIGURATION RELEASES', '让配置更新，有迹可循。', '草稿与发布分离。维护源库时，不打扰正在看电视的人。'], events: ['操作记录', 'ACTIVITY LOG', '每一次维护，都有记录。', '查看源变更、发布版本和广告规则预览记录。'] };
@@ -218,7 +219,7 @@ async function action(name, id) {
     await post(`/api/publication/${id}/restore`); await refreshMeta(); notify(`已恢复发布版本 v${id}`);
   }
   if (name === 'import') {
-    element('import-form').reset(); state.importConfig = null; element('apply-import').disabled = true; element('import-result').hidden = true; element('import-dialog').showModal();
+    element('import-form').reset(); resetImportPreview(); element('import-dialog').showModal();
   }
   if (name === 'apply-import' && state.importConfig) {
     const result = await post('/api/import', { config: state.importConfig, apply: true });
@@ -301,21 +302,36 @@ onSubmit('source-form', async (form) => {
   element('source-dialog').close(); await refreshMeta(); await loadSources(); notify('影视源已保存，发布后同步到电视端配置');
 });
 
-onSubmit('import-form', async () => {
-  state.importConfig = null; element('apply-import').disabled = true;
-  const input = element('import-json');
-  const text = input.value;
+function resetImportPreview() {
+  importRevision += 1;
+  state.importConfig = null;
+  element('apply-import').disabled = true;
   element('import-result').hidden = true;
-  let config;
-  try { config = JSON.parse(text); } catch { throw new Error('JSON 格式有误，请检查引号、逗号和括号'); }
-  const result = await post('/api/import', { config });
-  if (input.value !== text || !element('import-dialog').open) return;
+}
+
+onSubmit('import-form', async () => {
+  resetImportPreview();
+  const revision = importRevision;
+  const url = element('import-url').value.trim();
+  const text = element('import-json').value.trim();
+  if (url && text) throw new Error('请只填写订阅地址或配置 JSON 其中一项');
+  if (!url && !text) throw new Error('请填写订阅地址或导入配置 JSON');
+  let config, result;
+  if (url) {
+    const response = await post('/api/import/subscription', { url });
+    config = response.config;
+    result = response.preview;
+  } else {
+    try { config = JSON.parse(text); } catch { throw new Error('JSON 格式有误，请检查引号、逗号和括号'); }
+    result = await post('/api/import', { config });
+  }
+  if (revision !== importRevision || !element('import-dialog').open) return;
   const fields = (names) => names.length ? names.map((name) => `<code>${escapeHtml(name)}</code>`).join(' ') : '无';
   const globals = result.global_fields === null
     ? '<p>继续使用现有全局配置。</p>'
     : `<p>替换全局配置：${fields(result.global_fields)}</p>${result.removed_global_fields.length ? `<p class="danger">将移除：${fields(result.removed_global_fields)}</p>` : ''}`;
   element('import-result').hidden = false;
-  element('import-result').innerHTML = `<strong>${result.format === 'tvbox' ? 'TVBox 单仓' : 'BoxAPI 备份'} · 新增 ${result.created} · 覆盖 ${result.updated} · 错误 ${result.errors.length}</strong>${globals}${result.plugins ? `<p>含 ${result.plugins} 个插件源。请只发布可信配置；插件由客户端加载。</p>` : ''}${result.relative_paths ? '<p class="danger">检测到相对路径。迁移到新地址前，请确认插件或资源路径仍可访问。</p>' : ''}<p>${escapeHtml(result.note)}</p>${result.errors.slice(0, 30).map((error) => `<p class="danger">第 ${error.index} 项：${escapeHtml(error.message)}</p>`).join('')}`;
+  element('import-result').innerHTML = `<strong>${result.format === 'tvbox' ? 'TVBox 单仓' : 'BoxAPI 备份'} · 新增 ${result.created} · 覆盖 ${result.updated} · 错误 ${result.errors.length}</strong>${globals}${result.live_count ? `<p>含 ${result.live_count} 组直播。</p>` : ''}${result.plugins ? `<p>含 ${result.plugins} 个插件源。请只发布可信配置；插件由客户端加载。</p>` : ''}${result.relative_paths ? '<p class="danger">检测到相对路径。迁移到新地址前，请确认插件或资源路径仍可访问。</p>' : ''}<p>${escapeHtml(result.note)}</p>${result.errors.slice(0, 30).map((error) => `<p class="danger">第 ${error.index} 项：${escapeHtml(error.message)}</p>`).join('')}`;
   if (!result.errors.length) { state.importConfig = config; element('apply-import').disabled = false; }
 });
 
@@ -367,12 +383,19 @@ element('source-search').addEventListener('input', () => {
   searchTimer = setTimeout(() => loadSources().catch((error) => notify(error.message, true)), 250);
 });
 element('group-filter').addEventListener('change', () => { state.page = 1; loadSources().catch((error) => notify(error.message, true)); });
-element('import-json').addEventListener('input', () => { state.importConfig = null; element('apply-import').disabled = true; element('import-result').hidden = true; });
+element('import-json').addEventListener('input', resetImportPreview);
+element('import-url').addEventListener('input', resetImportPreview);
 element('import-file').addEventListener('change', async (event) => {
   const file = event.target.files[0]; if (!file) return;
-  state.importConfig = null; element('apply-import').disabled = true; element('import-result').hidden = true;
+  resetImportPreview();
+  const revision = importRevision;
   if (file.size > 2_000_000) { notify('文件超过 2 MB，请拆分后导入', true); return; }
-  try { element('import-json').value = await file.text(); } catch { notify('读取文件失败，请重新选择', true); }
+  try {
+    const text = await file.text();
+    if (revision !== importRevision || !element('import-dialog').open) return;
+    element('import-url').value = '';
+    element('import-json').value = text;
+  } catch { notify('读取文件失败，请重新选择', true); }
 });
 element('feed-url').addEventListener('click', (event) => { event.target.type = 'text'; event.target.select(); });
 element('feed-url').addEventListener('blur', (event) => { event.target.type = 'password'; });

@@ -19,10 +19,10 @@ from pydantic import ValidationError
 from app.adapters import ADAPTERS
 from app.ad_scan import scan_source
 from app.hls import preview
-from app.models import AdScanInput, BatchInput, ImportInput, LoginInput, PreviewInput, RuleInput, SourceInput
-from app.network import detection_error
+from app.models import AdScanInput, BatchInput, ImportInput, LoginInput, PreviewInput, RuleInput, SourceInput, SubscriptionInput
+from app.network import detection_error, fetch_bytes
 from app.storage import Store
-from app.tvbox import config_parts, edit_source_record, import_source, published_site, relative_references
+from app.tvbox import config_parts, decode_subscription, edit_source_record, import_source, published_site, relative_references
 
 
 STATIC = Path(__file__).parent / "static"
@@ -296,9 +296,21 @@ def create_app(data_dir: str | None = None, admin_password: str | None = None):
             "global_fields": sorted(globals_) if globals_ is not None else None,
             "removed_global_fields": sorted(existing_globals.keys() - globals_.keys()) if globals_ is not None else [],
             "plugins": sum(source["type"] == 3 for source in validated),
+            "live_count": len(globals_["lives"]) if globals_ and isinstance(globals_.get("lives"), list) else 0,
             "relative_paths": relative_references(body.config),
             "note": "同标识的源会覆盖，其他源会保留。只更新草稿，不会自动发布。",
         }
+
+    @api.post("/import/subscription")
+    async def preview_subscription(body: SubscriptionInput, request: Request):
+        async with request.app.state.check_slots:
+            try:
+                config = await asyncio.to_thread(decode_subscription, await fetch_bytes(body.url))
+            except Exception as error:
+                message = detection_error(error).removeprefix("检测失败：")
+                raise HTTPException(422, f"无法导入订阅：{message}") from error
+        result = await asyncio.to_thread(import_config, ImportInput(config=config), request)
+        return {"config": config, "preview": result}
 
     @api.get("/export")
     def export(request: Request):

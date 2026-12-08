@@ -1,3 +1,54 @@
+import base64
+
+import pytest
+
+from app.tvbox import decode_subscription
+
+
+@pytest.mark.parametrize('wrapped', [False, True])
+def test_subscription_preview_and_publish(admin, monkeypatch, wrapped):
+    payload = br'''{
+      // A disabled site
+      "sites": [{"key":"vod","name":"Plugin","type":3,"api":"csp_Test",
+                 "ext":{"Cloud-drive":"tvfan/Cloud-drive.txt","label":"keep // this,]",},},],
+      "spider":"https://example.com/spider.jpg;md5;abc",
+      "lives":[{"name":"Live","type":0,"url":"https://example.com/live.m3u"}],
+      /* keep the client overrides */
+      "hosts":["foo.example=bar.example"],
+    }'''
+    body = b'\xff\xd8\xff\xd9wfjcmOLz**' + base64.b64encode(payload) if wrapped else payload
+    url = 'http://www.饭太硬.net/tv'
+
+    async def fetch(address):
+        assert address == url
+        return body
+
+    monkeypatch.setattr('app.main.fetch_bytes', fetch)
+    response = admin.post('/api/import/subscription', json={'url': url})
+    assert response.status_code == 200
+    parsed = response.json()
+    assert parsed['preview']['created'] == parsed['preview']['plugins'] == parsed['preview']['live_count'] == 1
+    assert parsed['preview']['relative_paths'] is True
+    assert not admin.get('/api/export').json()['sources']
+    assert parsed['config']['sites'][0]['ext']['label'] == 'keep // this,]'
+    assert admin.post('/api/import', json={'config': parsed['config'], 'apply': True}).status_code == 200
+    assert admin.post('/api/publication').status_code == 200
+    path = admin.get('/api/publication').json()['path']
+    assert admin.get(path).json() == parsed['config']
+
+
+def test_subscription_fetch_requires_admin_and_blocks_loopback(client, admin):
+    assert admin.post('/api/import/subscription', json={'url': 'http://127.0.0.1/tv'}).status_code == 422
+    admin.post('/api/logout')
+    assert client.post('/api/import/subscription', json={'url': 'https://example.com/tv'}).status_code == 401
+
+
+@pytest.mark.parametrize('body', [b'\xff\xd8\xff\xd9', b'\xff\xd8\xff\xd9wfjcmOLz**?', b'[]', b'<html>'])
+def test_subscription_rejects_invalid_payload(body):
+    with pytest.raises(ValueError):
+        decode_subscription(body)
+
+
 def test_single_feed_round_trip_edit_and_rollback(admin):
     config = {
         "sites": [
