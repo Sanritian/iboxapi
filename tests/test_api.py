@@ -1,5 +1,6 @@
 import json
 
+import pytest
 from fastapi.testclient import TestClient
 
 from app.main import create_app
@@ -58,6 +59,11 @@ def test_reject_bad_source_and_redact_validation(admin, source_body):
         assert result.status_code == 422
         assert "secret" not in result.text
     assert admin.post("/api/sources", json={**source_body, "type": 9}).status_code == 422
+
+
+@pytest.mark.parametrize("source_id", [0, -1, True, "1", 2**63])
+def test_batch_rejects_invalid_source_ids(admin, source_id):
+    assert admin.post("/api/sources/batch", json={"ids": [source_id], "enabled": False}).status_code == 422
 
 
 def test_import_preview_atomicity_and_export(admin, source_body):
@@ -205,6 +211,23 @@ def test_check_reports_connection_reset(admin, source_body, monkeypatch):
     assert response.status_code == 200
     assert "连接被重置" in response.json()["health"]
     assert admin.get("/api/sources").json()["items"][0]["health"] == response.json()["health"]
+
+
+def test_check_does_not_overwrite_edited_source_health(admin, source_body, monkeypatch):
+    source_id = admin.post("/api/sources", json=source_body).json()["id"]
+    updated = {**source_body, "api": "https://example.com/new-api"}
+
+    async def check_old_endpoint(source):
+        assert source["api"] == source_body["api"]
+        with admin.app.state.store.connect() as connection:
+            connection.execute("UPDATE sources SET body=? WHERE id=?", (json.dumps(updated), source_id))
+        return "旧地址检测成功"
+
+    monkeypatch.setattr("app.main.ADAPTERS", {1: type("Adapter", (), {"check": staticmethod(check_old_endpoint)})()})
+    assert admin.post(f"/api/sources/{source_id}/check").status_code == 409
+    item = admin.get("/api/sources").json()["items"][0]
+    assert item["api"] == updated["api"]
+    assert item["health"] == "未检测"
 
 
 def test_large_input_is_rejected(admin):

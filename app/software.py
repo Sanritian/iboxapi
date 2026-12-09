@@ -1,6 +1,5 @@
 import asyncio
 import hmac
-import os
 import tempfile
 import uuid
 from html import escape
@@ -184,7 +183,8 @@ def subscription_page(database, version, config, feed_path, apk_directory):
                              "kind": extension or "link", "target": bool(item["url"])})
         platforms = list(dict.fromkeys(entry["item"]["platform"] for entry in variants if entry["item"]["platform"]))
         initial = next((character.upper() for character in name if character.isalnum()), "↓")
-        icon = next((entry["icon"] for entry in variants if entry["icon"]), None)
+        first_variant = variants[0]
+        icon = first_variant["icon"]
         image = f'<img class="software-product-icon" src="{escape(icon)}" alt="" width="64" height="64" loading="lazy">' if icon else ''
         option_html = []
         for entry in variants:
@@ -198,7 +198,6 @@ def subscription_page(database, version, config, feed_path, apk_directory):
                 f'{escape(option_label)}</option>'
             )
         options = "".join(option_html)
-        first_variant = variants[0]
         kind_label = PLATFORMS.get(first_variant["item"]["platform"], "外部下载")
         description = next((entry["item"]["description"] for entry in variants if entry["item"]["description"]), "")
         description_html = f'<p>{escape(description)}</p>' if description else ""
@@ -312,7 +311,7 @@ def register_software(application, api, directory, store):
         row = get_software(database, app_id)
         if row["apk_key"] and body.url is not None:
             raise HTTPException(422, "已上传的安装包不支持更改下载链接")
-        url = "" if row["apk_key"] else download_url(body.url)
+        url = row["url"] if body.url is None else download_url(body.url)
         platform = row["platform"] if row["apk_key"] or body.platform is None else link_platform(body.platform)
         with database.connect() as connection:
             cursor = connection.execute("UPDATE tv_apps SET name=?, description=?, variant=?, url=?, platform=? WHERE id=?", (name, description, variant, url, platform, app_id))

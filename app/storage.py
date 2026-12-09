@@ -24,6 +24,24 @@ class Store:
                     id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, url TEXT UNIQUE NOT NULL,
                     status TEXT NOT NULL DEFAULT 'pending', detail TEXT NOT NULL DEFAULT '', checked_at TEXT
                 );
+                CREATE TABLE IF NOT EXISTS subscription_sync (
+                    link_id INTEGER PRIMARY KEY REFERENCES subscription_links(id) ON DELETE CASCADE,
+                    known TEXT NOT NULL, preview TEXT, revision TEXT, expires REAL
+                );
+                CREATE TABLE IF NOT EXISTS subscription_import_previews (
+                    link_id INTEGER PRIMARY KEY REFERENCES subscription_links(id) ON DELETE CASCADE,
+                    token TEXT UNIQUE NOT NULL, config TEXT NOT NULL, expires REAL NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS subscription_sources (
+                    link_id INTEGER NOT NULL REFERENCES subscription_links(id) ON DELETE CASCADE,
+                    kind TEXT NOT NULL CHECK(kind IN ('vod', 'live')), upstream_key TEXT NOT NULL,
+                    source_id INTEGER UNIQUE REFERENCES sources(id) ON DELETE CASCADE,
+                    live_id INTEGER UNIQUE REFERENCES live_sources(id) ON DELETE CASCADE,
+                    baseline TEXT NOT NULL,
+                    PRIMARY KEY(link_id, kind, upstream_key),
+                    CHECK((kind='vod' AND source_id IS NOT NULL AND live_id IS NULL)
+                        OR (kind='live' AND live_id IS NOT NULL AND source_id IS NULL))
+                );
                 CREATE TABLE IF NOT EXISTS publications (
                     id INTEGER PRIMARY KEY, body TEXT NOT NULL,
                     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP

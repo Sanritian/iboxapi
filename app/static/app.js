@@ -7,6 +7,10 @@ let liveSources = [];
 let linkLoadId = 0;
 let renderedLinkRows = '';
 let importLinkLoadId = 0;
+let importLinkId = null;
+let importToken = null;
+let syncState = null;
+const syncPageSize = 24;
 const element = (id) => document.getElementById(id);
 const mobileNavigation = matchMedia('(max-width: 760px)');
 
@@ -75,12 +79,13 @@ function showLogin() {
 
 async function api(path, options = {}) {
   const response = await fetch(path, { ...options, headers: { 'Content-Type': 'application/json', 'X-BoxAPI': '1', ...options.headers } });
-  const payload = await response.json();
+  const payload = await response.json().catch(() => null);
   if (!response.ok) {
     if (response.status === 401 && path !== '/auth/login') showLogin();
-    const fields = payload.fields?.map((entry) => `${entry.field}: ${entry.message}`).join('；');
-    throw new Error(fields || (typeof payload.detail === 'string' ? payload.detail : '请求失败，请重试'));
+    const fields = payload?.fields?.map((entry) => `${entry.field}: ${entry.message}`).join('；');
+    throw new Error(fields || (typeof payload?.detail === 'string' ? payload.detail : `请求失败（HTTP ${response.status}），请重试`));
   }
+  if (payload === null) throw new Error('服务器未返回有效数据，请重试');
   return payload;
 }
 
@@ -160,7 +165,7 @@ function renderPublications() {
 }
 
 function renderEvents() {
-  element('event-list').innerHTML = state.overview.events.length ? state.overview.events.map((event) => `<article class="event-item"><strong>${escapeHtml(event.action)}</strong><p>${escapeHtml(event.detail)}</p><time>${escapeHtml(localTime(event.created_at))}</time></article>`).join('') : '<div class="empty"><h3>暂时还没有操作记录</h3><p>新增源、发布配置或预览规则后，会在这里留下记录。</p></div>';
+  element('event-list').innerHTML = state.overview.events.length ? state.overview.events.map((event) => `<article class="event-item"><strong>${escapeHtml(event.action)}</strong><p>${escapeHtml(event.detail)}</p><time>${escapeHtml(localTime(event.created_at))}</time></article>`).join('') : '<div class="empty"><h3>暂时还没有操作记录</h3><p>新增源或发布配置后，会在这里留下记录。</p></div>';
 }
 
 async function switchView(view) {
@@ -209,9 +214,9 @@ async function loadSubscriptionLinks() {
   element('link-summary').textContent = `可导入 ${count('ready')} · 待检测 ${count('pending')} · 未通过 ${count('failed')}`;
   element('link-table').hidden = !links.length;
   element('link-empty').hidden = Boolean(links.length);
-  const rows = links.map(({ id, name, url, status, detail, checked_at: checkedAt }) => {
+  const rows = links.map(({ id, name, url, status, detail, checked_at: checkedAt, tracked_count: trackedCount }) => {
     const label = { ready: '可导入', pending: '等待检测', failed: '未通过' }[status];
-    return `<tr><td><strong>${escapeHtml(name || safeHost(url))}</strong><span class="live-url muted" title="${escapeHtml(url)}">${escapeHtml(url)}</span></td><td><span class="badge ${status === 'ready' ? '' : 'off'}">${label}</span>${detail && status === 'failed' ? `<small class="muted link-detail">${escapeHtml(detail)}</small>` : ''}</td><td>${checkedAt ? escapeHtml(localTime(checkedAt)) : '—'}</td><td><button class="text-button" data-action="check-link" data-id="${id}" ${status === 'pending' ? 'disabled' : ''}>重新检测</button> <button class="text-button danger" data-action="delete-link" data-id="${id}">删除</button></td></tr>`;
+    return `<tr><td><strong>${escapeHtml(name || safeHost(url))}</strong><span class="live-url muted" title="${escapeHtml(url)}">${escapeHtml(url)}</span>${trackedCount ? `<small class="muted link-detail">跟踪 ${trackedCount} 项</small>` : ''}</td><td><span class="badge ${status === 'ready' ? '' : 'off'}">${label}</span>${detail && status === 'failed' ? `<small class="muted link-detail">${escapeHtml(detail)}</small>` : ''}</td><td>${checkedAt ? escapeHtml(localTime(checkedAt)) : '—'}</td><td><button class="text-button" data-action="sync-link" data-id="${id}">检查更新</button> <button class="text-button" data-action="import-link" data-id="${id}" data-url="${escapeHtml(url)}">导入</button> <button class="text-button" data-action="check-link" data-id="${id}" ${status === 'pending' ? 'disabled' : ''}>重新检测</button> <button class="text-button danger" data-action="delete-link" data-id="${id}">删除</button></td></tr>`;
   }).join('');
   if (renderedLinkRows === rows) return;
   renderedLinkRows = rows;
@@ -242,7 +247,11 @@ async function toggleImportLinks() {
     panel.innerHTML = links.map(({ name, url }, index) => `<button type="button" data-link-index="${index}"><strong>${escapeHtml(name || safeHost(url))}</strong><small>${escapeHtml(url)}</small></button>`).join('') || '<p class="muted">暂无可用地址，仍可手动输入。</p>';
     panel.querySelectorAll('button').forEach((button) => {
       button.addEventListener('click', () => {
-        element('import-url').value = links[Number(button.dataset.linkIndex)].url;
+        const link = links[Number(button.dataset.linkIndex)];
+        element('import-url').value = link.url;
+        element('import-json').value = '';
+        element('import-file').value = '';
+        setImportOrigin(link.id);
         resetImportPreview(); closeImportLinks(); element('import-url').focus();
       });
     });
@@ -251,6 +260,105 @@ async function toggleImportLinks() {
     panel.innerHTML = `<p class="danger" role="status">${escapeHtml(error.message)}</p>`;
   }
 }
+
+function setImportOrigin(id) {
+  importLinkId = id;
+  element('import-tracking-note').hidden = id === null;
+}
+
+function openImport(linkId = null, url = '') {
+  element('import-form').reset();
+  element('import-url').value = url;
+  setImportOrigin(linkId);
+  resetImportPreview();
+  closeImportLinks();
+  element('import-dialog').showModal();
+}
+
+function syncValue(field, key) {
+  if (!Object.hasOwn(field, key)) return '（无此字段）';
+  return typeof field[key] === 'string' ? field[key] : JSON.stringify(field[key], null, 2);
+}
+
+function renderSyncPage() {
+  if (!syncState) return;
+  const { changes, selected, page } = syncState;
+  const pages = Math.ceil(changes.length / syncPageSize);
+  element('sync-pages').hidden = pages < 2;
+  element('sync-prev').disabled = page === 0;
+  element('sync-next').disabled = page + 1 >= pages;
+  element('sync-page-number').textContent = `${page + 1} / ${pages}`;
+  element('sync-changes').innerHTML = changes.slice(page * syncPageSize, (page + 1) * syncPageSize).map((change) => {
+    const label = change.conflict ? '有冲突' : { new: '新增', modified: '修改', removed: '上游移除' }[change.status];
+    const control = change.blocked ? '' : `<input type="checkbox" data-sync-id="${change.id}" aria-label="${escapeHtml(change.conflict ? `采用上游版本：${change.name}` : `选择 ${change.name}`)}" ${selected.has(change.id) ? 'checked' : ''}>`;
+    const key = change.kind === 'vod' ? ` · ${escapeHtml(change.key)}` : '';
+    const hint = change.blocked ? `<p class="muted">${escapeHtml(change.blocked_reason)}</p>` : '';
+    const fields = change.fields.length ? `<details data-sync-fields="${change.id}"><summary>${change.conflict ? '查看冲突；勾选即采用变更字段的上游值' : `查看 ${change.fields.length} 个字段`}</summary><div></div></details>` : '';
+    return `<article class="sync-item"><header>${control}<div><strong>${escapeHtml(change.name)}</strong><small>${change.kind === 'vod' ? '影视' : '直播'}${key}</small></div><span class="sync-status" data-status="${change.conflict ? 'conflict' : change.status}">${label}</span></header>${hint}${fields}</article>`;
+  }).join('');
+  updateSyncSelection();
+}
+
+function updateSyncSelection() {
+  const total = syncState?.selected.size ?? 0;
+  element('sync-apply').disabled = !total;
+  element('sync-apply').textContent = total ? `应用 ${total} 项到草稿` : '应用到草稿';
+}
+
+async function openSync(id) {
+  const dialog = element('sync-dialog');
+  const request = { id, selected: new Set(), changes: [], page: 0 };
+  syncState = request;
+  renderSyncPage();
+  element('sync-status').textContent = '正在读取最新上游配置…';
+  dialog.showModal();
+  try {
+    const result = await post(`/api/subscription-links/${id}/sync-preview`);
+    if (!dialog.open || syncState !== request) return;
+    Object.assign(request, result);
+    const warning = result.ignored ? `；另有 ${result.ignored} 项无效或标识不唯一，已跳过` : '';
+    element('sync-status').textContent = (result.tracking
+      ? (result.changes.length ? `发现 ${result.changes.length} 项变更` : '没有待应用的上游变更')
+      : '尚未跟踪此订阅。请从接口源库点击「导入」并选择要跟踪的条目') + warning + '。';
+    renderSyncPage();
+  } catch (error) {
+    if (dialog.open && syncState === request) element('sync-status').textContent = error.message;
+  }
+}
+
+element('sync-changes').addEventListener('change', (event) => {
+  const id = Number(event.target.dataset.syncId);
+  if (!id || !syncState) return;
+  if (event.target.checked) syncState.selected.add(id); else syncState.selected.delete(id);
+  updateSyncSelection();
+});
+element('sync-changes').addEventListener('toggle', (event) => {
+  const details = event.target;
+  const change = syncState?.changes[Number(details.dataset.syncFields) - 1];
+  if (!details.open || !change || details.lastElementChild.hasChildNodes()) return;
+  details.lastElementChild.innerHTML = change.fields.map((field) => `<section class="sync-field"><h3>${escapeHtml(field.field)}${field.conflict ? ' · 冲突' : ''}</h3><dl>${[['before', '上次同步'], ['local', '当前草稿'], ['upstream', '最新上游']].map(([key, label]) => `<div><dt>${label}</dt><dd>${escapeHtml(syncValue(field, key))}</dd></div>`).join('')}</dl></section>`).join('');
+}, true);
+element('sync-prev').addEventListener('click', () => { syncState.page -= 1; renderSyncPage(); });
+element('sync-next').addEventListener('click', () => { syncState.page += 1; renderSyncPage(); });
+element('sync-dialog').addEventListener('close', () => { if (!element('sync-dialog').open) syncState = null; });
+element('sync-apply').addEventListener('click', async () => {
+  const request = syncState;
+  const selected = [...request.selected];
+  if (request.changes.some((change) => change.conflict && request.selected.has(change.id)) &&
+      !confirm('所选变更有冲突。确定用最新上游值替换这些冲突字段吗？')) return;
+  const panel = element('sync-dialog');
+  const button = element('sync-apply');
+  button.disabled = true;
+  element('sync-changes').inert = true;
+  try {
+    const result = await post(`/api/subscription-links/${request.id}/sync-apply`, { revision: request.revision, selected });
+    if (syncState === request) panel.close();
+    await refreshMeta();
+    await loadSubscriptionLinks();
+    notify(`已应用 ${result.applied} 项到草稿；尚未发布`);
+  } catch (error) { notify(error.message, true); }
+  finally { element('sync-changes').inert = false; updateSyncSelection(); }
+});
 
 const liveText = (value) => typeof value === 'string' ? value : '';
 
@@ -295,7 +403,7 @@ function sourceDialog(source = null) {
   element('source-dialog').showModal();
 }
 
-async function action(name, id) {
+async function action(name, id, button) {
   if (name === 'add-software') {
     softwareForm.reset();
     element('software-dialog-title').textContent = '添加软件源';
@@ -318,6 +426,8 @@ async function action(name, id) {
     await post(`/api/subscription-links/${id}/check`);
     await loadSubscriptionLinks(); notify('已安排重新检测');
   }
+  if (name === 'sync-link') await openSync(id);
+  if (name === 'import-link') openImport(id, button.dataset.url);
   if (name === 'delete-link' && confirm('删除这个收藏地址？已导入的源和已发布订阅不受影响。')) {
     await api(`/api/subscription-links/${id}`, { method: 'DELETE' });
     await loadSubscriptionLinks(); notify('地址已删除');
@@ -392,17 +502,17 @@ async function action(name, id) {
     await post(`/api/publication/${id}/restore`); await refreshMeta(); notify(`已恢复发布版本 v${id}`);
   }
   if (name === 'import') {
-    element('import-form').reset(); resetImportPreview(); closeImportLinks(); element('import-dialog').showModal();
+    openImport();
   }
-  if (name === 'apply-import' && state.importConfig) {
+  if (name === 'apply-import' && (state.importConfig || importToken)) {
     const result = await post('/api/import', {
-      config: state.importConfig, apply: true, selected_indices: [...importSelected],
+      config: state.importConfig ?? {}, import_token: importToken, apply: true, selected_indices: [...importSelected],
       selected_live_indices: [...importLiveSelected],
       include_globals: element('import-globals')?.checked ?? false,
     });
     element('import-dialog').close(); resetImportPreview(); state.page = 1;
     await refreshMeta();
-    if (state.view === 'live') await loadLiveSources(); else await loadSources();
+    if (state.view === 'live') await loadLiveSources(); else if (state.view === 'links') await loadSubscriptionLinks(); else await loadSources();
     notify(`已导入 ${result.created + result.updated} 个影视源、${result.live_count} 组直播；尚未发布`);
   }
 }
@@ -416,7 +526,7 @@ document.addEventListener('click', async (event) => {
   const target = view || button;
   if (target.disabled) return;
   target.disabled = true;
-  try { if (view) await switchView(view.dataset.view); else await action(button.dataset.action, Number(button.dataset.id)); }
+  try { if (view) await switchView(view.dataset.view); else await action(button.dataset.action, Number(button.dataset.id), button); }
   catch (error) { notify(error.message || '网络连接失败，请重试', true); }
   finally {
     if (target.id === 'previous-page') target.disabled = state.page <= 1;
@@ -486,6 +596,7 @@ onSubmit('live-form', async (form) => {
 function resetImportPreview() {
   importRevision += 1;
   state.importConfig = null;
+  importToken = null;
   importItems = [];
   importSelected = new Set();
   importLiveSelected = new Set();
@@ -503,7 +614,7 @@ function updateImportSelection() {
   const button = element('apply-import');
   const includeGlobals = element('import-globals')?.checked ?? false;
   const total = importSelected.size + importLiveSelected.size;
-  button.disabled = !state.importConfig || (!total && !includeGlobals);
+  button.disabled = (!state.importConfig && !importToken) || (!total && !includeGlobals);
   button.textContent = total ? `导入所选 ${total} 项` : includeGlobals ? '导入全局配置' : '导入所选';
   const count = element('import-count');
   if (count) count.textContent = `已选 ${importSelected.size} / ${importItems.length}`;
@@ -528,8 +639,12 @@ onSubmit('import-form', async () => {
   const text = element('import-json').value.trim();
   if (url && text) throw new Error('请只填写订阅地址或配置 JSON 其中一项');
   if (!url && !text) throw new Error('请填写订阅地址或导入配置 JSON');
-  let config, result;
-  if (url) {
+  let config, result, token;
+  if (url && importLinkId !== null) {
+    const response = await post(`/api/subscription-links/${importLinkId}/import-preview`);
+    token = response.import_token;
+    result = response.preview;
+  } else if (url) {
     const response = await post('/api/import/subscription', { url });
     config = response.config;
     result = response.preview;
@@ -539,6 +654,7 @@ onSubmit('import-form', async () => {
   }
   if (revision !== importRevision || !element('import-dialog').open) return;
   state.importConfig = config;
+  importToken = token ?? null;
   importItems = result.items;
   importSelected = new Set(state.view === 'live' ? [] : importItems.map((item) => item.index));
   importLiveSelected = new Set(result.live_items.map((item) => item.index));
@@ -605,7 +721,7 @@ element('source-search').addEventListener('input', () => {
 });
 element('group-filter').addEventListener('change', () => { state.page = 1; loadSources().catch((error) => notify(error.message, true)); });
 element('import-json').addEventListener('input', resetImportPreview);
-element('import-url').addEventListener('input', () => { resetImportPreview(); closeImportLinks(); });
+element('import-url').addEventListener('input', () => { setImportOrigin(null); resetImportPreview(); closeImportLinks(); });
 element('import-link-toggle').addEventListener('click', toggleImportLinks);
 element('import-dialog').addEventListener('close', closeImportLinks);
 element('import-dialog').addEventListener('cancel', (event) => {
@@ -627,6 +743,7 @@ element('import-file').addEventListener('change', async (event) => {
     const text = await file.text();
     if (revision !== importRevision || !element('import-dialog').open) return;
     element('import-url').value = '';
+    setImportOrigin(null);
     element('import-json').value = text;
   } catch { notify('读取文件失败，请重新选择', true); }
 });

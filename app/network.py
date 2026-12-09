@@ -89,22 +89,12 @@ async def fetch_subscription(url: str):
         return body, effective_url
 
 
-async def fetch_manifest(url: str):
-    async with asyncio.timeout(8):
-        body, effective_url = await _fetch_bytes(url, manifest=True)
-    try:
-        return body.decode('utf-8-sig'), effective_url
-    except UnicodeDecodeError as error:
-        raise ValueError('M3U8 清单不是有效的 UTF-8') from error
-
-
-async def _fetch_bytes(url: str, *, manifest=False, headers=None):
-    limit = 256 * 1024 if manifest else 2_000_000
+async def _fetch_bytes(url: str, *, headers=None):
     if headers is None:
-        headers = {**REQUEST_HEADERS, 'Accept': 'application/vnd.apple.mpegurl, application/x-mpegURL, text/plain, */*'} if manifest else REQUEST_HEADERS
+        headers = REQUEST_HEADERS
     connector = aiohttp.TCPConnector(resolver=PublicResolver(), use_dns_cache=False, limit=4)
     async with aiohttp.ClientSession(connector=connector, timeout=aiohttp.ClientTimeout(total=12, connect=4), trust_env=False, cookie_jar=aiohttp.DummyCookieJar()) as session:
-        for attempt in range(4):
+        for _ in range(4):
             http_url(url)
             hostname = urlsplit(url).hostname
             try:
@@ -122,12 +112,10 @@ async def _fetch_bytes(url: str, *, manifest=False, headers=None):
                 if response.status != 200:
                     raise UpstreamHTTPError(response.status, rate_limited=response.headers.get('X-RateLimit-Remaining') == '0')
                 body = bytearray()
-                async for chunk in response.content.iter_chunked(4096 if manifest else 32768):
+                async for chunk in response.content.iter_chunked(32768):
+                    if len(body) + len(chunk) > 2_000_000:
+                        raise ValueError('上游响应超过 2 MB 限制')
                     body.extend(chunk)
-                    if manifest and len(body) >= 11 and body[:12].removeprefix(b'\xef\xbb\xbf').split(b'\n', 1)[0].rstrip(b'\r') != b'#EXTM3U':
-                        raise ValueError('上游未返回 M3U8 清单')
-                    if len(body) > limit:
-                        raise ValueError('清单超过 256 KiB 限制' if manifest else '上游响应超过 2 MB 限制')
                 return bytes(body), url
         raise ValueError("上游重定向次数过多")
 

@@ -156,9 +156,18 @@
     <label>TVBox 订阅地址<input name="url" type="text" inputmode="url" spellcheck="false" autocomplete="off" maxlength="2048" placeholder="https://example.com/tv" required></label>
     <footer class="dialog-footer"><button type="button" class="secondary" data-close>取消</button><button type="submit" class="primary">保存并检测</button></footer>
   </form></dialog>
+  <dialog id="sync-dialog" aria-labelledby="sync-title">
+    <header class="dialog-heading"><div><span class="eyebrow">SUBSCRIPTION DIFF</span><h2 id="sync-title">检查订阅更新</h2></div><button type="button" data-close class="icon-button" aria-label="关闭">×</button></header>
+    <p id="sync-status" role="status"></p>
+    <p class="muted">仅将所选变更应用到草稿。上游移除只提示，不会删除本地条目。</p>
+    <div id="sync-changes" class="sync-changes"></div>
+    <nav id="sync-pages" class="sync-pages" aria-label="变更分页" hidden><button id="sync-prev" type="button" class="secondary">上一页</button><span id="sync-page-number"></span><button id="sync-next" type="button" class="secondary">下一页</button></nav>
+    <footer class="dialog-footer"><button type="button" class="secondary" data-close>关闭</button><button id="sync-apply" type="button" class="primary" disabled>应用到草稿</button></footer>
+  </dialog>
   <dialog id="import-dialog"><form id="import-form">
     <header class="dialog-heading"><div><span class="eyebrow">IMPORT CONFIGURATION</span><h2>导入源配置</h2></div><button type="button" data-close class="icon-button" aria-label="关闭">×</button></header>
     <p>导入 TVBox 单仓配置或 iBoxAPI 备份。检查后，可分别勾选要导入的影视源和直播源。</p>
+    <p id="import-tracking-note" class="muted" hidden>本次从接口源库导入。所选条目可跟踪上游更新。</p>
     <label for="import-url">TVBox 订阅地址</label>
     <div class="subscription-picker">
       <div class="subscription-picker-input"><input id="import-url" type="text" inputmode="url" spellcheck="false" autocomplete="off" maxlength="2048" placeholder="输入地址或从接口源库选择"><button id="import-link-toggle" type="button" class="secondary" aria-expanded="false" aria-controls="import-link-options">从库中选 ▾</button></div>

@@ -1,9 +1,9 @@
 import plistlib
+import random
 from io import BytesIO
 from zipfile import ZipFile
 
-from app.software import APK_TYPE
-from app.software import safe_package_filename
+from app.software import APK_TYPE, MAX_CUSTOM_ICON, safe_package_filename
 from tests.conftest import PASSWORD
 
 
@@ -67,7 +67,7 @@ def test_public_software_cards_use_local_icons_and_initials(admin, source_body):
 
     admin.cookies.clear()
     page = admin.get(feed, headers=BROWSER).text
-    assert page.count('<article data-kind="link">') == 3
+    assert page.count('<article data-kind="link" data-platforms="">') == 3
     for icon in ("vlc", "just"):
         path = f"/static/software-icons/{icon}.png"
         assert f'src="{path}"' in page
@@ -167,13 +167,16 @@ def test_edit_software_keeps_apk_and_updates_public_page(admin, source_body):
     assert admin.put(apk, json={**details, "url": "https://example.com"}).status_code == 422
     assert admin.put(link, json={**details, "url": "javascript:alert(1)"}).status_code == 422
     assert admin.put(apk, json=details).is_success
+    assert admin.put(link, json={"name": "保留下载地址"}).is_success
+    links = [item for item in admin.get("/api/software").json()["items"] if item["id"] == link_id]
+    assert links[0]["url"] == "https://example.com/old"
     assert admin.put(link, json={"name": "新外链", "url": "https://example.com/new"}).is_success
     assert admin.put("/api/software/9999", json=details).status_code == 404
     admin.cookies.clear()
     assert admin.put(apk, json=details).status_code == 401
     page = admin.get(feed, headers=BROWSER).text
-    assert '<article data-kind="apk" data-platform="android">' in page
-    assert '<article data-kind="link">' in page
+    assert '<article data-kind="apk" data-platform="android" data-platforms="android">' in page
+    assert '<article data-kind="link" data-platforms="">' in page
     assert '<h3>新名称</h3>' in page
     assert '&lt;b&gt;更新说明&lt;/b&gt;' in page
     assert 'href="https://example.com/new"' in page
@@ -315,6 +318,20 @@ def test_custom_icon_for_link_and_package(admin, source_body, monkeypatch):
     admin.cookies.clear()
     assert admin.put(f"/api/software/{link_id}/icon", content=b"", headers=headers).status_code == 401
     assert admin.delete(f"/api/software/{link_id}/icon").status_code == 401
+
+
+def test_custom_icon_accepts_valid_image_above_generic_request_limit(admin):
+    from PIL import Image
+
+    app_id = admin.post("/api/software", json={"name": "Player", "url": "https://example.com/player"}).json()["id"]
+    output = BytesIO()
+    image = Image.frombytes("RGB", (820, 820), random.Random(0).randbytes(820 * 820 * 3))
+    image.save(output, format="PNG", compress_level=0)
+    assert 2_000_000 < output.tell() <= MAX_CUSTOM_ICON
+    path = f"/api/software/{app_id}/icon"
+    assert admin.put(path, content=output.getvalue(), headers={"Content-Type": "application/octet-stream"}).status_code == 200
+    with Image.open(BytesIO(admin.get(path).content)) as icon:
+        assert icon.size == (256, 256)
 
 
 def test_rejects_unsupported_or_mismatched_packages(admin):

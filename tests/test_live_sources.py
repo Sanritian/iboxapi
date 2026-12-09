@@ -55,6 +55,18 @@ def test_live_crud_and_backup_round_trip(admin):
     assert admin.get("/api/export").json() == backup
 
 
+def test_live_patch_rejects_invalid_new_url_without_changing_other_fields(admin):
+    endpoint = "/api/live-sources"
+    original = {**LIVE, "url": "./relative.m3u"}
+    assert admin.post("/api/import", json={"config": {"lives": [original]}, "apply": True}).is_success
+    source_id = admin.get(endpoint).json()[0]["id"]
+    target = f"{endpoint}/{source_id}"
+    assert admin.patch(target, json={"url": "not-a-url", "enabled": False}).status_code == 422
+    assert admin.get(endpoint).json() == [{"id": source_id, "enabled": True, "entry": original}]
+    assert admin.patch(target, json={"enabled": False}).json()["entry"] == original
+    assert admin.patch(target, json={"url": LIVE["url"]}).json()["entry"] == LIVE
+
+
 def test_upgrade_migrates_old_live_draft_once_without_changing_publication(tmp_path):
     path = str(tmp_path / "boxapi.sqlite3")
     database = Store(path)

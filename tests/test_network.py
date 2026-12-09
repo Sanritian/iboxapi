@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import aiohttp
 import pytest
 
-from app.network import PublicResolver, check_address, detection_error, fetch_json, fetch_manifest
+from app.network import PublicResolver, check_address, detection_error, fetch_json
 
 
 @pytest.mark.parametrize("address", ["127.0.0.1", "10.0.0.1", "192.168.1.1", "172.16.0.1", "169.254.169.254", "0.0.0.0", "224.0.0.1", "::1", "fc00::1", "fe80::1", "::ffff:127.0.0.1"])
@@ -125,55 +125,3 @@ def test_fetch_bounds_and_redirect_ssrf(monkeypatch, mode):
     with pytest.raises(ValueError, match=expected[mode]):
         asyncio.run(fetch_json('https://example.com/api'))
     assert len(requests) == (4 if mode == 'redirect_loop' else 1)
-
-
-@pytest.mark.parametrize('kind', ['valid', 'oversized', 'not_playlist', 'blocked_redirect'])
-def test_manifest_fetch_checks_redirects_and_stops_reading_at_limits(monkeypatch, kind):
-    requested = []
-    chunks = []
-    prefix = b'\xef\xbb\xbf#EXTM3U\r\n'
-
-    class Content:
-        async def iter_chunked(self, size):
-            assert size == 4096
-            data = b'not a playlist' if kind == 'not_playlist' else prefix
-            for chunk in [data, *([b'a' * size] * 100 if kind != 'valid' else [])]:
-                chunks.append(len(chunk))
-                yield chunk
-
-    class Session:
-        def __init__(self, **kwargs):
-            self.connector = kwargs['connector']
-
-        async def __aenter__(self):
-            return self
-
-        async def __aexit__(self, *args):
-            await self.connector.close()
-
-        def get(self, url, **kwargs):
-            requested.append(url)
-            assert kwargs['allow_redirects'] is False
-            return Response(len(requested) == 1)
-
-    class Response:
-        def __init__(self, redirect):
-            self.status = 302 if redirect else 200
-            self.headers = {'Location': 'http://127.0.0.1/list' if kind == 'blocked_redirect' else '/new/media'}
-            self.content = Content()
-
-        async def __aenter__(self):
-            return self
-
-        async def __aexit__(self, *args):
-            pass
-
-    monkeypatch.setattr('app.network.aiohttp.ClientSession', Session)
-    if kind == 'valid':
-        assert asyncio.run(fetch_manifest('https://example.com/old')) == ('#EXTM3U\r\n', 'https://example.com/new/media')
-    else:
-        match = {'oversized': '256 KiB', 'not_playlist': '未返回 M3U8', 'blocked_redirect': '不允许访问'}
-        with pytest.raises(ValueError, match=match[kind]):
-            asyncio.run(fetch_manifest('https://example.com/old'))
-    assert len(chunks) == {'valid': 1, 'oversized': 65, 'not_playlist': 1, 'blocked_redirect': 0}[kind]
-    assert len(requested) == (1 if kind == 'blocked_redirect' else 2)
