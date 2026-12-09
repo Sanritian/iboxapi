@@ -44,10 +44,36 @@ class Store:
             """)
             connection.execute("INSERT OR IGNORE INTO settings VALUES ('token', ?)", (secrets.token_urlsafe(32),))
             connection.execute("INSERT OR IGNORE INTO settings VALUES ('active_publication', '0')")
+            connection.execute("INSERT OR IGNORE INTO settings VALUES ('short_feed', '0')")
+            connection.execute("INSERT OR IGNORE INTO settings VALUES ('admin_credentials', '')")
             connection.execute("INSERT OR IGNORE INTO settings VALUES ('tvbox_globals', ?)", ('{"parses":[],"flags":[]}',))
             self.migrate_live_sources(connection)
             self.remove_legacy_catalog(connection)
             self.remove_legacy_automation(connection)
+            self.remove_grouped_live_publications(connection)
+
+    @staticmethod
+    def remove_grouped_live_publications(connection):
+        connection.execute("DELETE FROM settings WHERE key='group_live_by_source'")
+        if not connection.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='publication_live_playlists'").fetchone():
+            return
+        active = connection.execute("""
+            SELECT publications.body FROM publications
+            JOIN publication_live_playlists ON publication_id=publications.id
+            WHERE publications.id=(SELECT value FROM settings WHERE key='active_publication')
+        """).fetchone()
+        if active:
+            config = json.loads(active["body"])
+            lives = [json.loads(row[0]) for row in connection.execute("SELECT body FROM live_sources WHERE enabled=1 ORDER BY id")]
+            if lives:
+                config["lives"] = lives
+            else:
+                config.pop("lives", None)
+            version = connection.execute("INSERT INTO publications(body) VALUES (?)", (json.dumps(config, ensure_ascii=False),)).lastrowid
+            connection.execute("UPDATE settings SET value=? WHERE key='active_publication'", (str(version),))
+            Store.event(connection, "恢复原样直播发布", f"版本 {version} · {len(lives)} 组直播源")
+        connection.execute("DELETE FROM publications WHERE id IN (SELECT publication_id FROM publication_live_playlists)")
+        connection.execute("DROP TABLE publication_live_playlists")
 
     @staticmethod
     def migrate_live_sources(connection):

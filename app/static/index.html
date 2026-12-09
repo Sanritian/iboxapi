@@ -12,17 +12,18 @@
 <body>
   <section id="login-screen" class="login-screen" hidden>
     <div class="login-story"><div class="wordmark">BOX<span>API</span><i>自托管 · 自己掌握</i></div><h1>好用的源，<br>有序地留下来。</h1><p>从一个源到一整个源库。<br>在自己的设备上维护，向自己的电视发布。</p><div class="signal-line"><span>影视源</span><b>→</b><span>你的源库</span><b>→</b><span>TVBox</span></div></div>
-    <form id="login-form" class="login-card"><span class="eyebrow">PRIVATE CONSOLE</span><h2>进入源控制台</h2><p>使用部署时设置的管理员密码。</p><label>管理员密码<input name="password" type="password" autocomplete="current-password" minlength="12" required autofocus></label><button class="primary" type="submit">登录控制台 <span>→</span></button><p id="login-error" class="error" role="alert"></p><small>未设置密码？在服务的数据目录中查看<br><code>bootstrap-password</code> 文件。</small></form>
+    <form id="login-form" class="login-card"><span class="eyebrow">PRIVATE CONSOLE</span><h2>进入源控制台</h2><p>初始用户名为 <code>admin</code>。</p><label>用户名<input name="username" value="admin" autocomplete="username" maxlength="64" required></label><label>管理员密码<input name="password" type="password" autocomplete="current-password" maxlength="1024" required autofocus></label><button class="primary" type="submit">登录控制台 <span>→</span></button><p id="login-error" class="error" role="alert"></p><small>首次部署未设置密码？在服务的数据目录中查看<br><code>bootstrap-password</code> 文件。</small></form>
   </section>
   <div id="workspace" class="workspace" hidden>
     <aside class="sidebar">
-      <a class="wordmark" href="/" aria-label="BoxAPI 首页">BOX<span>API</span></a><div class="workspace-label">个人媒体基础设施</div>
+      <a class="wordmark" href="/admin" aria-label="BoxAPI 后台首页">BOX<span>API</span></a><div class="workspace-label">个人媒体基础设施</div>
       <nav aria-label="主要导航">
         <button data-view="sources" class="nav-item active"><span>▤</span>影视源库<b id="nav-count">0</b></button>
         <button data-view="live" class="nav-item"><span>◉</span>直播源库<b id="nav-live-count">0</b></button>
         <button data-view="links" class="nav-item"><span>↔</span>接口源库</button>
         <button data-view="rules" class="nav-item"><span>⌁</span>广告规则<em>预览</em></button>
         <button data-view="publication" class="nav-item"><span>↗</span>配置发布</button>
+        <button data-view="account" class="nav-item"><span>⚙</span>账号设置</button>
         <button data-view="events" class="nav-item"><span>≡</span>操作记录</button>
       </nav>
       <div class="sidebar-bottom"><span class="status-dot"></span> 独立部署 · 数据自持有<p>本机 / NAS / 云服务器</p><button data-action="logout" class="text-button">退出登录 ↗</button></div>
@@ -63,7 +64,14 @@
           <div class="notice live-note"><strong>IPTV 和影视共用一个订阅地址</strong><p>重新发布后，电视刷新订阅才能看到变化。部分 Box 版本只读第一份 IPTV 清单，或优先使用电视设置里的直播地址。</p><button class="text-button" data-view="publication">前往配置发布 →</button></div>
         </section>
         <section id="rules-view" class="view" hidden><div class="notice"><strong>当前为规则预览工具，不是自动去广告服务。</strong><p>支持未加密的简单点播 M3U8。粘贴清单进行本地分析，不请求清单中的地址；加密、多轨、直播和画面内广告不处理。</p></div><div id="rule-cards" class="rule-grid"></div></section>
-        <section id="publication-view" class="view" hidden><div class="panel subscription-panel"><div><span class="eyebrow">SUBSCRIPTION ENDPOINT</span><h2>电视端只需填写这个地址</h2><p>地址包含访问令牌，请像密码一样保管。公网部署请使用 HTTPS。</p></div><div class="subscription-actions"><button class="primary" data-action="copy-feed">复制订阅地址</button><button class="secondary danger" data-action="rotate">重置地址</button></div><label class="subscription-url">订阅地址（点击显示）<input id="feed-url" type="password" readonly autocomplete="off" aria-label="订阅地址"></label></div><div class="section-title"><h2>发布历史</h2><span>保留最近 30 个版本 · 回滚不修改源库草稿</span></div><div class="panel table-scroll"><table><thead><tr><th>版本</th><th>发布时间</th><th>已发布的源</th><th>状态</th><th>操作</th></tr></thead><tbody id="version-rows"></tbody></table><div id="versions-empty" class="empty" hidden><h3>还没有发布过配置</h3><p>添加影视源或直播源后，点击“发布当前配置”。</p></div></div></section>
+        <section id="publication-view" class="view" hidden>
+          <div class="panel subscription-panel"><div><span class="eyebrow">PRIVATE · 带令牌</span><h2>私密订阅地址</h2><p>地址包含访问令牌，请像密码一样保管。公网部署请使用 HTTPS。</p></div><div class="subscription-actions"><button class="primary" data-action="copy-feed">复制订阅地址</button><button class="secondary danger" data-action="rotate">重置地址</button></div><label class="subscription-url">订阅地址（点击显示）<input id="feed-url" type="password" readonly autocomplete="off" aria-label="订阅地址"></label></div>
+          <div class="panel subscription-panel short-panel"><div><span class="eyebrow">PUBLIC · 无需令牌</span><h2>根地址订阅</h2><p id="short-feed-status" aria-live="polite">默认关闭。开启后，任何能访问服务的人都能读取已发布的订阅。后台入口为 <a href="/admin">/admin</a>。</p></div><div class="subscription-actions"><button class="secondary" id="toggle-short-feed" data-action="toggle-short-feed">启用短地址</button><button class="primary" id="copy-short-feed" data-action="copy-short-feed" hidden>复制短地址</button></div><label class="subscription-url" id="short-url-label" hidden>短地址<input id="short-feed-url" readonly aria-label="短地址"></label></div>
+          <div class="section-title"><h2>发布历史</h2><span>保留最近 30 个版本 · 回滚不修改源库草稿</span></div><div class="panel table-scroll"><table><thead><tr><th>版本</th><th>发布时间</th><th>已发布的源</th><th>状态</th><th>操作</th></tr></thead><tbody id="version-rows"></tbody></table><div id="versions-empty" class="empty" hidden><h3>还没有发布过配置</h3><p>添加影视源或直播源后，点击“发布当前配置”。</p></div></div>
+        </section>
+        <section id="account-view" class="view" hidden>
+          <form id="account-form" class="panel account-panel"><span class="eyebrow">ADMIN · 单管理员</span><h2>修改登录凭据</h2><p>保存后，所有后台会话会退出。电视订阅地址不受影响。</p><label>用户名<input name="username" autocomplete="username" maxlength="64" required></label><label>当前密码<input name="current_password" type="password" autocomplete="current-password" maxlength="1024" required></label><label>新密码（仅改用户名可留空）<input name="password" type="password" autocomplete="new-password" minlength="12" maxlength="1024" placeholder="至少 12 个字符"></label><label>确认新密码<input name="confirm_password" type="password" autocomplete="new-password" maxlength="1024"></label><button class="primary" type="submit">保存账号设置</button></form>
+        </section>
         <section id="events-view" class="view" hidden><div class="panel"><div class="panel-heading"><h2>最近操作</h2><span>显示最近 15 条 · 时间使用本地时区</span></div><div id="event-list"></div></div></section>
       </div>
     </main>

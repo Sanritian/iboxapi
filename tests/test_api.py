@@ -98,6 +98,58 @@ def test_publication_snapshot_rollback_and_token(admin, source_body):
     assert admin.get(admin.get("/api/publication").json()["path"]).json() == first_feed
 
 
+def test_short_feed_is_opt_in_and_preserves_private_subscription(admin, source_body):
+    endpoint = "/api/publication/short-address"
+    publication = admin.get("/api/publication").json()
+    assert publication["short_enabled"] is False
+    assert "text/html" in admin.get("/").headers["content-type"]
+    assert admin.post(endpoint, json={"enabled": True}).is_success
+    assert admin.get("/").status_code == 404
+    assert admin.post("/api/sources", json=source_body).is_success
+    assert admin.post("/api/publication").is_success
+    expected = admin.get(publication["path"]).json()
+    assert admin.post("/api/publication/rotate").is_success
+    assert admin.get(publication["path"]).status_code == 404
+    private = admin.get("/api/publication").json()["path"]
+    cookie = admin.cookies.get("boxapi_session")
+    admin.cookies.clear()
+    assert admin.get("/").json() == admin.get(private).json() == expected
+    assert "text/html" in admin.get("/admin").headers["content-type"]
+    assert admin.get("/api/publication").status_code == 401
+    assert admin.post(endpoint, json={"enabled": False}).status_code == 401
+    admin.cookies.set("boxapi_session", cookie)
+    assert admin.post(endpoint, json={"enabled": False}).is_success
+    assert "text/html" in admin.get("/").headers["content-type"]
+    assert admin.get(private).json() == expected
+
+
+def test_admin_credentials_change_and_survive_restart(tmp_path):
+    endpoint = "/api/account"
+    updated = {"username": "新管理员", "current_password": PASSWORD, "password": "new-admin-password"}
+    headers = {"X-BoxAPI": "1"}
+    with TestClient(create_app(str(tmp_path), PASSWORD), headers=headers) as client:
+        assert client.get(endpoint).status_code == 401
+        assert client.put(endpoint, json=updated).status_code == 401
+        assert client.post("/auth/login", json={"password": PASSWORD}).is_success
+        first_cookie = client.cookies.get("boxapi_session")
+        assert client.post("/auth/login", json={"username": "admin", "password": PASSWORD}).is_success
+        assert client.get(endpoint).json() == {"username": "admin"}
+        assert client.put(endpoint, json={**updated, "current_password": "incorrect"}).status_code == 400
+        assert client.put(endpoint, json={**updated, "password": "too-short"}).status_code == 422
+        assert client.put(endpoint, json=updated).json() == {"changed": True}
+        assert client.get("/api/session").status_code == 401
+        client.cookies.set("boxapi_session", first_cookie)
+        assert client.get("/api/session").status_code == 401
+        assert client.post("/auth/login", json={"password": PASSWORD}).status_code == 401
+        stored = client.app.state.store.setting("admin_credentials")
+        assert updated["password"] not in stored and PASSWORD not in stored
+    with TestClient(create_app(str(tmp_path), PASSWORD), headers=headers) as client:
+        assert client.post("/auth/login", json={"username": updated["username"], "password": updated["password"]}).is_success
+        assert client.get(endpoint).json() == {"username": updated["username"]}
+        assert client.put(endpoint, json={"username": "renamed", "current_password": updated["password"]}).json() == {"changed": True}
+        assert client.post("/auth/login", json={"username": "renamed", "password": updated["password"]}).is_success
+
+
 def test_batch_delete_rolls_back_missing_ids_and_preserves_publication(admin, source_body):
     first_id = admin.post('/api/sources', json=source_body).json()['id']
     second_id = admin.post('/api/sources', json={**source_body, 'key': 'second'}).json()['id']

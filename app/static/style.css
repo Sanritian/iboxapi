@@ -730,6 +730,10 @@ tbody tr:last-child td {
   cursor:pointer;
   background:var(--canvas);
 }
+.short-panel { margin-top:14px; border-inline-start:3px solid var(--amber); }
+.account-panel { max-width:520px; padding:clamp(18px,4vw,27px); }
+.account-panel p { color:var(--muted); margin:8px 0 20px; }
+.account-panel label { margin-bottom:14px; }
 .section-title {
   display:flex;
   align-items:center;

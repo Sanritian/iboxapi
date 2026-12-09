@@ -78,3 +78,26 @@ def test_legacy_backup_and_globals_replacement_keep_independent_live_library(adm
     assert admin.post("/api/import", json={"config": {"sites": [], "spider": "./new.jar", "lives": []}, "apply": True}).is_success
     assert admin.get("/api/export").json()["tvbox"] == {"spider": "./new.jar"}
     assert [source["entry"] for source in admin.get("/api/live-sources").json()] == [LIVE]
+
+
+def test_upgrade_replaces_active_grouped_publication_with_original_live_entries(tmp_path):
+    path = str(tmp_path / "boxapi.sqlite3")
+    database = Store(path)
+    raw = {"sites": [], "lives": [LIVE]}
+    merged = {"sites": [{"key": "snapshot"}], "flags": ["original"]}
+    with database.connect() as connection:
+        connection.execute("CREATE TABLE publication_live_playlists (publication_id INTEGER PRIMARY KEY REFERENCES publications(id) ON DELETE CASCADE, body TEXT, group_count INTEGER)")
+        connection.execute("INSERT INTO settings VALUES ('group_live_by_source', '1')")
+        connection.execute("INSERT INTO publications(id, body) VALUES (1, ?), (2, ?)", (json.dumps(raw), json.dumps(merged)))
+        connection.execute("INSERT INTO publication_live_playlists VALUES (2, 'old playlist', 1)")
+        connection.execute("UPDATE settings SET value='2' WHERE key='active_publication'")
+        connection.execute("INSERT INTO live_sources(body, enabled) VALUES (?, 1), (?, 0)", (json.dumps(LIVE), json.dumps({**LIVE, "name": "停用源"})))
+    token = database.setting("token")
+    Store(path)
+    Store(path)
+    assert database.setting("token") == token
+    assert database.setting("active_publication") == "3"
+    with database.connect() as connection:
+        assert [(row[0], json.loads(row[1])) for row in connection.execute("SELECT id, body FROM publications ORDER BY id")] == [(1, raw), (3, {**merged, "lives": [LIVE]})]
+        assert len(Store.live_sources(connection)) == 2
+        assert not connection.execute("SELECT 1 FROM settings WHERE key='group_live_by_source'").fetchone()

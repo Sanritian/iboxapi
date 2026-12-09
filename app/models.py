@@ -109,7 +109,18 @@ class PreviewInput(StrictModel):
 
 
 class LoginInput(StrictModel):
+    username: str = Field(default="admin", min_length=1, max_length=64)
     password: str = Field(min_length=1, max_length=1024)
+
+
+class AccountInput(LoginInput):
+    current_password: str = Field(min_length=1, max_length=1024)
+    username: str = Field(min_length=1, max_length=64, pattern=r"^[^\s\x00-\x1f\x7f]+$")
+    password: str | None = Field(default=None, min_length=12, max_length=1024)
+
+
+class ShortFeedInput(StrictModel):
+    enabled: bool
 
 
 class AdScanInput(StrictModel):

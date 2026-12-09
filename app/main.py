@@ -19,7 +19,7 @@ from pydantic import ValidationError
 from app.adapters import ADAPTERS
 from app.ad_scan import scan_source
 from app.hls import preview
-from app.models import AdScanInput, BatchDeleteInput, BatchInput, ImportInput, LiveSourceInput, LiveSourceUpdate, LoginInput, PreviewInput, RuleInput, SourceInput, SubscriptionInput, SubscriptionLinkInput
+from app.models import AccountInput, AdScanInput, BatchDeleteInput, BatchInput, ImportInput, LiveSourceInput, LiveSourceUpdate, LoginInput, PreviewInput, RuleInput, ShortFeedInput, SourceInput, SubscriptionInput, SubscriptionLinkInput
 from app.network import detection_error
 from app.storage import Store
 from app.subscriptions import monitor_links, read_subscription
@@ -29,6 +29,10 @@ from app.tvbox import config_parts, edit_source_record, import_live_source, impo
 STATIC = Path(__file__).parent / "static"
 
 
+def password_hash(password, salt):
+    return hashlib.scrypt(password.encode(), salt=salt, n=16384, r=8, p=1)
+
+
 def create_app(data_dir: str | None = None, admin_password: str | None = None):
     directory = Path(data_dir or os.environ.get("DATA_DIR", "data"))
     secure_cookie = os.environ.get("COOKIE_SECURE", "false").lower() == "true"
@@ -36,20 +40,24 @@ def create_app(data_dir: str | None = None, admin_password: str | None = None):
     @asynccontextmanager
     async def lifespan(application):
         directory.mkdir(parents=True, exist_ok=True, mode=0o700)
-        password = admin_password or os.environ.get("ADMIN_PASSWORD")
-        if not password:
-            password_file = directory / "bootstrap-password"
-            if not password_file.exists():
-                descriptor = os.open(password_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-                with os.fdopen(descriptor, "w") as output:
-                    output.write(secrets.token_urlsafe(24))
-            password = password_file.read_text().strip()
-        if len(password) < 12:
-            raise RuntimeError("管理员密码至少需要 12 个字符")
-        salt = secrets.token_bytes(16)
-        application.state.password_salt = salt
-        application.state.password_hash = hashlib.scrypt(password.encode(), salt=salt, n=16384, r=8, p=1)
         application.state.store = Store(str(directory / "boxapi.sqlite3"))
+        saved = application.state.store.setting("admin_credentials")
+        if saved:
+            username, salt_hex, hash_hex = json.loads(saved)
+            application.state.credentials = (username, bytes.fromhex(salt_hex), bytes.fromhex(hash_hex))
+        else:
+            password = admin_password or os.environ.get("ADMIN_PASSWORD")
+            if not password:
+                password_file = directory / "bootstrap-password"
+                if not password_file.exists():
+                    descriptor = os.open(password_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+                    with os.fdopen(descriptor, "w") as output:
+                        output.write(secrets.token_urlsafe(24))
+                password = password_file.read_text().strip()
+            if len(password) < 12:
+                raise RuntimeError("管理员密码至少需要 12 个字符")
+            salt = secrets.token_bytes(16)
+            application.state.credentials = ("admin", salt, password_hash(password, salt))
         with application.state.store.connect() as connection:
             connection.execute("DELETE FROM sessions")
         application.state.attempts = OrderedDict()
@@ -116,8 +124,7 @@ def create_app(data_dir: str | None = None, admin_password: str | None = None):
             connection.execute("SELECT 1")
         return {"status": "ok"}
 
-    @application.post("/auth/login")
-    async def login(body: LoginInput, request: Request, response: Response):
+    def track_auth_attempt(request):
         state = request.app.state
         client = request.client.host if request.client else "unknown"
         attempts = state.attempts
@@ -131,10 +138,20 @@ def create_app(data_dir: str | None = None, admin_password: str | None = None):
         if len(history) >= 10:
             raise HTTPException(429, "尝试过于频繁，请 5 分钟后重试")
         history.append(now)
+        return history
+
+    @application.post("/auth/login")
+    async def login(body: LoginInput, request: Request, response: Response):
+        state = request.app.state
+        history = track_auth_attempt(request)
+        credentials = state.credentials
+        username, salt, expected = credentials
         async with state.login_slots:
-            derived = await asyncio.to_thread(hashlib.scrypt, body.password.encode(), salt=state.password_salt, n=16384, r=8, p=1)
-        if not hmac.compare_digest(derived, state.password_hash):
-            raise HTTPException(401, "密码不正确")
+            derived = await asyncio.to_thread(password_hash, body.password, salt)
+        matches = hmac.compare_digest(derived, expected)
+        if not matches or username != body.username or credentials is not state.credentials:
+            raise HTTPException(401, "账号或密码不正确")
+        history.clear()
         token = secrets.token_urlsafe(32)
         database = store(request)
         with database.connect() as connection:
@@ -146,6 +163,38 @@ def create_app(data_dir: str | None = None, admin_password: str | None = None):
     @api.get("/session")
     def session():
         return {"ok": True}
+
+    @api.get("/account")
+    def account(request: Request):
+        return {"username": request.app.state.credentials[0]}
+
+    @api.put("/account")
+    async def update_account(body: AccountInput, request: Request, response: Response):
+        state = request.app.state
+        history = track_auth_attempt(request)
+        credentials = state.credentials
+        username, salt, expected = credentials
+        async with state.login_slots:
+            derived = await asyncio.to_thread(password_hash, body.current_password, salt)
+            if not hmac.compare_digest(derived, expected):
+                raise HTTPException(400, "当前密码不正确")
+            if body.password is not None:
+                salt = secrets.token_bytes(16)
+                expected = await asyncio.to_thread(password_hash, body.password, salt)
+        authenticated(request)
+        if credentials is not state.credentials:
+            raise HTTPException(409, "账号设置已更新，请重试")
+        history.clear()
+        if body.username == username and body.password is None:
+            return {"changed": False}
+        database = store(request)
+        with database.connect() as connection:
+            connection.execute("UPDATE settings SET value=? WHERE key='admin_credentials'", (json.dumps([body.username, salt.hex(), expected.hex()]),))
+            connection.execute("DELETE FROM sessions")
+            database.event(connection, "修改管理员凭据", "旧登录会话已失效")
+        state.credentials = (body.username, salt, expected)
+        response.delete_cookie("boxapi_session", secure=secure_cookie, httponly=True, samesite="strict")
+        return {"changed": True}
 
     @api.post("/logout")
     def logout(request: Request, response: Response):
@@ -481,7 +530,15 @@ def create_app(data_dir: str | None = None, admin_password: str | None = None):
                 config = json.loads(row["body"])
                 lives = config.get("lives")
                 versions.append({"id": row["id"], "created_at": row["created_at"], "count": len(config["sites"]), "live_count": len(lives) if isinstance(lives, list) else 0})
-        return {"active": int(database.setting("active_publication")), "path": f"/tvbox/{database.setting('token')}.json", "versions": versions}
+        return {"active": int(database.setting("active_publication")), "path": f"/tvbox/{database.setting('token')}.json", "short_enabled": database.setting("short_feed") == "1", "versions": versions}
+
+    @api.post("/publication/short-address")
+    def short_address(body: ShortFeedInput, request: Request):
+        database = store(request)
+        with database.connect() as connection:
+            connection.execute("UPDATE settings SET value=? WHERE key='short_feed'", (str(int(body.enabled)),))
+            database.event(connection, "开启公开短地址" if body.enabled else "关闭公开短地址", "私密订阅地址不变")
+        return {"enabled": body.enabled}
 
     @api.post("/publication")
     def publish(request: Request):
@@ -524,6 +581,9 @@ def create_app(data_dir: str | None = None, admin_password: str | None = None):
         database = store(request)
         if not hmac.compare_digest(token.encode(), database.setting("token").encode()):
             raise HTTPException(404, "配置不存在")
+        return published_feed(database)
+
+    def published_feed(database):
         version = database.setting("active_publication")
         with database.connect() as connection:
             row = connection.execute("SELECT body FROM publications WHERE id=?", (version,)).fetchone()
@@ -583,9 +643,16 @@ def create_app(data_dir: str | None = None, admin_password: str | None = None):
     application.include_router(api)
     application.mount("/static", StaticFiles(directory=STATIC), name="static")
 
-    @application.get("/")
-    def index():
+    @application.get("/admin")
+    def admin_index():
         return FileResponse(STATIC / "index.html")
+
+    @application.get("/")
+    def index(request: Request):
+        database = store(request)
+        if database.setting("short_feed") == "1":
+            return published_feed(database)
+        return admin_index()
 
     return application
 

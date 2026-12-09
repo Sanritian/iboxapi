@@ -12,6 +12,7 @@ const escapeHtml = (value) => String(value ?? '').replace(/[&<>"']/g, (character
 const labels = { sources: ['影视源库', 'SOURCE LIBRARY', '你的影视源，一处管理。', '整理、检测、发布。让电视端只需要一个配置地址。'], rules: ['广告规则', 'AD RULE WORKSPACE', '先看清命中，再决定过滤。', '每条规则绑定一个源，保留可解释、可回退的处理边界。'], publication: ['配置发布', 'CONFIGURATION RELEASES', '让配置更新，有迹可循。', '草稿与发布分离。维护源库时，不打扰正在看电视的人。'], events: ['操作记录', 'ACTIVITY LOG', '每一次维护，都有记录。', '查看源变更、发布版本和广告规则预览记录。'] };
 labels.live = ['直播源库', 'IPTV LIBRARY', '管理 IPTV 直播源', '添加 M3U、M3U8、TXT 频道清单，或从 TVBox 订阅勾选直播源。'];
 labels.links = ['接口源库', 'SUBSCRIPTION LIBRARY', '收藏和检查订阅地址', '通过检测的地址会出现在导入选项中，失败的地址留在这里。'];
+labels.account = ['账号设置', 'ADMIN ACCESS', '管理后台登录', '维护管理员用户名和密码。'];
 let toastTimer;
 let scanDialogId = 0;
 const sourceTypeSelect = element('source-form').elements.type;
@@ -85,6 +86,10 @@ async function refreshMeta() {
   element('group-filter').value = overview.groups.includes(previousGroup) ? previousGroup : '';
   element('known-groups').innerHTML = overview.groups.map((group) => `<option value="${escapeHtml(group)}"></option>`).join('');
   element('feed-url').value = new URL(publication.path, location.origin).href;
+  element('short-feed-url').value = location.origin;
+  element('short-url-label').hidden = !publication.short_enabled;
+  element('copy-short-feed').hidden = !publication.short_enabled;
+  element('toggle-short-feed').textContent = publication.short_enabled ? '关闭短地址' : '启用短地址';
   renderPublications();
   renderEvents();
 }
@@ -154,7 +159,7 @@ async function switchView(view) {
   element('page-title').textContent = title;
   element('page-subtitle').textContent = subtitle;
   const action = element('heading-action');
-  action.hidden = view === 'events';
+  action.hidden = view === 'events' || view === 'account';
   action.dataset.action = view === 'publication' ? 'publish' : view === 'rules' ? 'go-sources' : 'add-source';
   action.textContent = view === 'publication' ? '↗ 发布当前配置' : view === 'rules' ? '前往源库创建规则' : '＋ 添加影视源';
   if (view === 'live') {
@@ -170,6 +175,11 @@ async function switchView(view) {
   if (view === 'live') await loadLiveSources();
   if (view === 'rules') await loadRules();
   if (view === 'links') await loadSubscriptionLinks();
+  if (view === 'account') {
+    const form = element('account-form');
+    form.reset();
+    form.elements.username.value = (await api('/api/account')).username;
+  }
 }
 
 async function loadSubscriptionLinks() {
@@ -341,7 +351,20 @@ async function action(name, id) {
     if (navigator.clipboard && window.isSecureContext) { await navigator.clipboard.writeText(url); notify('订阅地址已复制，请勿公开分享'); }
     else { await switchView('publication'); element('feed-url').type = 'text'; element('feed-url').select(); notify('当前浏览器不允许直接复制，请复制已选中的地址'); }
   }
-  if (name === 'rotate' && confirm('重置后旧订阅地址立即失效，需要重新配置每台电视。确定继续？')) {
+  if (name === 'toggle-short-feed') {
+    const enabled = !state.publication.short_enabled;
+    if (enabled && !confirm('开启后，任何能访问服务器的人都能读取订阅。后台改用 /admin 打开。确定开启？')) return;
+    await post('/api/publication/short-address', { enabled });
+    if (enabled && location.pathname === '/') history.replaceState(null, '', '/admin');
+    await refreshMeta(); notify(enabled ? '短地址已开启，私密地址仍可使用' : '短地址已关闭');
+  }
+  if (name === 'copy-short-feed') {
+    if (!state.publication.active) { notify('请先发布一次配置，再复制短地址'); return; }
+    const input = element('short-feed-url');
+    if (navigator.clipboard && window.isSecureContext) { await navigator.clipboard.writeText(input.value); notify('短地址已复制'); }
+    else { input.focus(); input.select(); notify('请复制已选中的短地址'); }
+  }
+  if (name === 'rotate' && confirm('重置后旧私密订阅地址立即失效，公开短地址不受影响。确定继续？')) {
     await post('/api/publication/rotate'); await refreshMeta(); notify('地址已重置，请更新电视端配置');
   }
   if (name === 'restore' && confirm(`将订阅内容恢复为 v${id}？源库草稿不会改变。`)) {
@@ -426,9 +449,21 @@ function onSubmit(id, handler) {
 
 onSubmit('login-form', async (form) => {
   element('login-error').textContent = '';
-  await post('/auth/login', { password: form.elements.password.value });
-  form.reset(); element('login-screen').hidden = true; element('workspace').hidden = false;
+  await post('/auth/login', { username: form.elements.username.value, password: form.elements.password.value });
+  form.elements.password.value = ''; element('login-screen').hidden = true; element('workspace').hidden = false;
   await switchView('sources');
+});
+
+onSubmit('account-form', async (form) => {
+  const { username, current_password, password, confirm_password } = form.elements;
+  if (password.value !== confirm_password.value) throw new Error('两次输入的新密码不一致');
+  const result = await api('/api/account', { method: 'PUT', body: JSON.stringify({ username: username.value, current_password: current_password.value, password: password.value || null }) });
+  element('login-form').elements.username.value = username.value.trim();
+  current_password.value = password.value = confirm_password.value = '';
+  if (!result.changed) { notify('账号设置未变更'); return; }
+  showLogin();
+  notify('账号设置已保存，请重新登录');
+  element('login-form').elements.password.focus();
 });
 
 onSubmit('source-form', async (form) => {
