@@ -154,9 +154,6 @@ def test_batch_delete_rolls_back_missing_ids_and_preserves_publication(admin, so
     first_id = admin.post('/api/sources', json=source_body).json()['id']
     second_id = admin.post('/api/sources', json={**source_body, 'key': 'second'}).json()['id']
     keep_id = admin.post('/api/sources', json={**source_body, 'key': 'keep'}).json()['id']
-    for source_id in (first_id, keep_id):
-        rule = {'source_id': source_id, 'name': '广告规则', 'patterns': ['/ads/'], 'max_removed_ratio': 0.2}
-        assert admin.post('/api/rules', json=rule).status_code == 201
     assert admin.post('/api/publication').status_code == 200
     path = admin.get('/api/publication').json()['path']
     before = admin.get(path).json()
@@ -165,32 +162,30 @@ def test_batch_delete_rolls_back_missing_ids_and_preserves_publication(admin, so
     assert admin.post(endpoint, json={'ids': []}).status_code == 422
     assert admin.post(endpoint, json={'ids': [first_id, 999]}).status_code == 404
     assert admin.get('/api/sources').json()['total'] == 3
-    assert len(admin.get('/api/rules').json()) == 2
 
     assert admin.post(endpoint, json={'ids': [first_id, second_id, first_id]}).json() == {'deleted': 2}
     assert [source['id'] for source in admin.get('/api/sources').json()['items']] == [keep_id]
-    assert [rule['source_id'] for rule in admin.get('/api/rules').json()] == [keep_id]
     assert admin.get(path).json() == before
     assert admin.post('/api/publication').status_code == 200
     assert [site['key'] for site in admin.get(path).json()['sites']] == ['keep']
 
 
-def test_rules_preview_and_cascade(admin, source_body):
+def test_local_ad_tools_removed_without_stripping_upstream_configuration(admin, source_body):
     source_id = admin.post("/api/sources", json=source_body).json()["id"]
-    rule = {"source_id": source_id, "name": "已确认目录", "patterns": ["/ads/"], "max_removed_ratio": 0.5}
-    result = admin.post("/api/rules", json=rule)
-    assert result.status_code == 201
-    rule_id = result.json()["id"]
-    assert admin.put(f"/api/rules/{rule_id}", json={**rule, "name": "已更新规则"}).status_code == 200
-    assert admin.get("/api/rules").json()[0]["name"] == "已更新规则"
-    manifest = "#EXTM3U\n#EXT-X-TARGETDURATION:10\n#EXTINF:10,\nmain.ts\n#EXTINF:2,\nads/ad.ts\n#EXTINF:10,\nend.ts\n#EXT-X-ENDLIST"
-    result = admin.post("/api/preview", json={"rule_id": rule_id, "base_url": "https://example.com/index.m3u8", "manifest": manifest}).json()
-    assert result["safe"]
-    assert result["matched_seconds"] == 2
-    assert not result["automatic_playback_filtering"]
-    assert "ads/ad.ts" not in result["manifest"]
-    admin.delete(f"/api/sources/{source_id}")
-    assert admin.get("/api/rules").json() == []
+    assert admin.get("/api/rules").status_code == 404
+    assert admin.post("/api/rules", json={}).status_code == 404
+    assert admin.put("/api/rules/1", json={}).status_code == 404
+    assert admin.delete("/api/rules/1").status_code == 404
+    assert admin.post("/api/preview", json={}).status_code == 404
+    assert admin.post(f"/api/sources/{source_id}/ad-scan", json={}).status_code == 404
+    assert "rules" not in admin.get("/api/overview").json()
+    assert 'data-view="rules"' not in admin.get("/admin").text
+
+    configuration = {"sites": [source_body], "ads": ["ads.example.com"]}
+    assert admin.post("/api/import", json={"config": configuration, "apply": True}).is_success
+    assert admin.post("/api/publication").is_success
+    path = admin.get("/api/publication").json()["path"]
+    assert admin.get(path).json()["ads"] == configuration["ads"]
 
 
 def test_check_blocks_private_addresses(admin, source_body):

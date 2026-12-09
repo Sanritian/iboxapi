@@ -17,9 +17,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
 
 from app.adapters import ADAPTERS
-from app.ad_scan import scan_source
-from app.hls import preview
-from app.models import AccountInput, AdScanInput, BatchDeleteInput, BatchInput, ImportInput, LiveSourceInput, LiveSourceUpdate, LoginInput, PreviewInput, RuleInput, ShortFeedInput, SourceInput, SubscriptionInput, SubscriptionLinkInput
+from app.models import AccountInput, BatchDeleteInput, BatchInput, ImportInput, LiveSourceInput, LiveSourceUpdate, LoginInput, ShortFeedInput, SourceInput, SubscriptionInput, SubscriptionLinkInput
 from app.network import detection_error
 from app.storage import Store
 from app.subscriptions import monitor_links, read_subscription
@@ -64,7 +62,6 @@ def create_app(data_dir: str | None = None, admin_password: str | None = None):
         application.state.attempts = OrderedDict()
         application.state.login_slots = asyncio.Semaphore(2)
         application.state.check_slots = asyncio.Semaphore(4)
-        application.state.ad_scan_slots = asyncio.Semaphore(2)
         application.state.subscription_wake = asyncio.Event()
         monitor = asyncio.create_task(monitor_links(application.state.store, application.state.check_slots, application.state.subscription_wake))
         try:
@@ -81,7 +78,7 @@ def create_app(data_dir: str | None = None, admin_password: str | None = None):
         if request.method in {"POST", "PUT", "PATCH", "DELETE"}:
             if request.headers.get("X-BoxAPI") != "1":
                 return JSONResponse({"detail": "缺少安全请求头"}, status_code=403)
-            if (request.method, request.url.path) != ("POST", "/api/software/apk"):
+            if not (request.method == "POST" and request.url.path in {"/api/software/apk", "/api/software/package"}):
                 body = bytearray()
                 async for chunk in request.stream():
                     body.extend(chunk)
@@ -213,12 +210,11 @@ def create_app(data_dir: str | None = None, admin_password: str | None = None):
             enabled = connection.execute("SELECT COUNT(*) FROM sources WHERE json_extract(body, '$.enabled')=1").fetchone()[0]
             live_total, live_enabled = connection.execute("SELECT COUNT(*), COALESCE(SUM(enabled), 0) FROM live_sources").fetchone()
             link_total = connection.execute("SELECT COUNT(*) FROM subscription_links").fetchone()[0]
-            software_total = connection.execute("SELECT COUNT(*) FROM tv_apps").fetchone()[0]
-            rules = connection.execute("SELECT COUNT(*) FROM rules").fetchone()[0]
+            software_total = connection.execute("SELECT COUNT(DISTINCT name) FROM tv_apps").fetchone()[0]
             groups = [row[0] for row in connection.execute("SELECT DISTINCT json_extract(body, '$.group') FROM sources ORDER BY 1")]
             events = [dict(row) for row in connection.execute("SELECT * FROM events ORDER BY id DESC LIMIT 15")]
         return {"total": total, "enabled": enabled, "live_total": live_total, "live_enabled": live_enabled,
-                "link_total": link_total, "software_total": software_total, "rules": rules, "groups": groups, "events": events}
+                "link_total": link_total, "software_total": software_total, "groups": groups, "events": events}
 
     @api.get("/sources")
     def sources(request: Request, q: str = Query(default="", max_length=100), group: str = Query(default="", max_length=60), page: int = Query(default=1, ge=1), size: int = Query(default=25, ge=1, le=100)):
@@ -314,23 +310,6 @@ def create_app(data_dir: str | None = None, admin_password: str | None = None):
             connection.execute("UPDATE sources SET health=? WHERE id=?", (result, source_id))
             database.event(connection, "源检测", f"{source['name']} · {result}")
         return {"health": result, "playback_verified": False}
-
-    @api.post('/sources/{source_id}/ad-scan')
-    async def ad_scan(source_id: int, body: AdScanInput, request: Request):
-        database = store(request)
-        source = require_source(database, source_id)
-        if source['type'] == 3 and not body.playlist_url:
-            raise HTTPException(422, '插件源需提供 TVBox 播放时取得的点播 M3U8 地址')
-        slots = request.app.state.ad_scan_slots
-        if slots.locked():
-            raise HTTPException(429, '已有两项广告抽查正在运行，请稍后重试')
-        async with slots:
-            with database.connect() as connection:
-                rows = connection.execute('SELECT body FROM rules WHERE source_id=? ORDER BY id LIMIT 11', (source_id,)).fetchall()
-            if len(rows) > 10:
-                raise HTTPException(422, '一次最多匹配此源的 10 条规则；请精简规则，或在规则页逐条分析')
-            patterns = list(dict.fromkeys(pattern for row in rows for pattern in json.loads(row[0])['patterns']))
-            return await scan_source(source, body.playlist_url, patterns)
 
     @api.get("/live-sources")
     def live_sources(request: Request):
@@ -602,60 +581,11 @@ def create_app(data_dir: str | None = None, admin_password: str | None = None):
         )
         output = request.query_params.get("format")
         if output == "html" or (output != "json" and browser):
-            response = subscription_page(database, row, config, feed_path)
+            response = subscription_page(database, row, config, feed_path, directory / "apk")
         else:
             response = JSONResponse(config)
         response.headers["Vary"] = "Accept, Sec-Fetch-Mode"
         return response
-
-    @api.get("/rules")
-    def rules(request: Request):
-        with store(request).connect() as connection:
-            return [{**json.loads(row["body"]), "id": row["id"], "source_name": json.loads(row["source_body"])["name"]} for row in connection.execute("SELECT rules.*, sources.body AS source_body FROM rules JOIN sources ON sources.id=rules.source_id ORDER BY rules.id DESC")]
-
-    @api.post("/rules", status_code=201)
-    def add_rule(body: RuleInput, request: Request):
-        database = store(request)
-        require_source(database, body.source_id)
-        with database.connect() as connection:
-            cursor = connection.execute("INSERT INTO rules(source_id, body) VALUES (?, ?)", (body.source_id, body.model_dump_json()))
-            database.event(connection, "新增预览规则", body.name)
-        return {**body.model_dump(), "id": cursor.lastrowid}
-
-    @api.delete("/rules/{rule_id}")
-    def delete_rule(rule_id: int, request: Request):
-        database = store(request)
-        with database.connect() as connection:
-            if not connection.execute("DELETE FROM rules WHERE id=?", (rule_id,)).rowcount:
-                raise HTTPException(404, "规则不存在")
-            database.event(connection, "删除预览规则", f"规则 {rule_id}")
-        return {"ok": True}
-
-    @api.put("/rules/{rule_id}")
-    def edit_rule(rule_id: int, body: RuleInput, request: Request):
-        database = store(request)
-        require_source(database, body.source_id)
-        with database.connect() as connection:
-            cursor = connection.execute("UPDATE rules SET source_id=?, body=? WHERE id=?", (body.source_id, body.model_dump_json(), rule_id))
-            if not cursor.rowcount:
-                raise HTTPException(404, "规则不存在")
-            database.event(connection, "更新预览规则", body.name)
-        return {**body.model_dump(), "id": rule_id}
-
-    @api.post("/preview")
-    def preview_manifest(body: PreviewInput, request: Request):
-        database = store(request)
-        with database.connect() as connection:
-            row = connection.execute("SELECT body FROM rules WHERE id=?", (body.rule_id,)).fetchone()
-        if not row:
-            raise HTTPException(404, "规则不存在")
-        try:
-            result = preview(body.manifest, body.base_url, json.loads(row[0]))
-        except ValueError as error:
-            raise HTTPException(422, str(error)) from error
-        with database.connect() as connection:
-            database.event(connection, "广告预览", f"规则 {body.rule_id} · 命中 {result['matched_count']} 个分片 · {'允许导出' if result['safe'] else '触发保护'}")
-        return result
 
     register_software(application, api, directory, store)
     application.include_router(api)

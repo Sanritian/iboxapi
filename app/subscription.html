@@ -43,11 +43,21 @@
       <h2 id="library-title">媒体软件下载</h2>
       <p>下载适用于订阅的软件</p>
       <div class="library-filters" id="library-filters" hidden>
-        <label>搜索软件<input id="software-search" type="search" placeholder="输入名称或说明"></label>
-        <label>下载类型<select id="software-kind"><option value="">全部类型</option><option value="apk">APK 安装包</option><option value="link">外部下载</option></select></label>
+        <div class="library-kinds" role="group" aria-label="平台筛选">
+          <button type="button" data-kind="" aria-pressed="true">全部</button>
+          <button type="button" data-kind="android" aria-pressed="false">Android</button>
+          <button type="button" data-kind="ios" aria-pressed="false">iOS</button>
+          <button type="button" data-kind="macos" aria-pressed="false">macOS</button>
+          <button type="button" data-kind="windows" aria-pressed="false">Windows</button>
+          <button type="button" data-kind="linux" aria-pressed="false">Linux</button>
+        </div>
+        <div class="library-search">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6"/><path d="m15 15 4 4"/></svg>
+          <input id="software-search" type="search" aria-label="搜索软件名称或说明" placeholder="搜索软件">
+        </div>
         <output id="library-count" aria-live="polite"></output>
       </div>
-      <div class="panel software-list">__SOFTWARE__</div>
+      <div class="software-list">__SOFTWARE__</div>
       <p class="library-empty" id="library-no-results" hidden>没有匹配的软件，试试其他关键词或下载类型。</p>
     </section>
   </main>

@@ -86,28 +86,6 @@ class SubscriptionLinkInput(SubscriptionInput):
         return http_url(value)
 
 
-class RuleInput(StrictModel):
-    name: str = Field(min_length=1, max_length=100)
-    source_id: int
-    patterns: list[str] = Field(min_length=1, max_length=30)
-    max_removed_ratio: float = Field(default=0.2, gt=0, le=0.5)
-
-    @field_validator("patterns")
-    @classmethod
-    def validate_patterns(cls, values: list[str]) -> list[str]:
-        if any(len(value.strip()) < 4 or len(value) > 300 for value in values):
-            raise ValueError("每条地址特征必须为 4–300 个字符")
-        return list(dict.fromkeys(value.strip() for value in values))
-
-
-class PreviewInput(StrictModel):
-    rule_id: int
-    base_url: str = Field(max_length=2048)
-    manifest: str = Field(min_length=7, max_length=1000000)
-
-    _validate_url = field_validator("base_url")(http_url)
-
-
 class LoginInput(StrictModel):
     username: str = Field(default="admin", min_length=1, max_length=64)
     password: str = Field(min_length=1, max_length=1024)
@@ -121,12 +99,3 @@ class AccountInput(LoginInput):
 
 class ShortFeedInput(StrictModel):
     enabled: bool
-
-
-class AdScanInput(StrictModel):
-    playlist_url: str | None = Field(default=None, max_length=2048)
-
-    @field_validator('playlist_url')
-    @classmethod
-    def validate_playlist_url(cls, value):
-        return http_url(value) if value is not None else None

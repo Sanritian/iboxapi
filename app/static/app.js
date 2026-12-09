@@ -1,4 +1,4 @@
-const state = { view: 'sources', page: 1, sourceTotal: 0, sources: [], selected: new Set(), rules: [], publication: null, overview: null, importConfig: null, preview: null, loadId: 0 };
+const state = { view: 'sources', page: 1, sourceTotal: 0, sources: [], selected: new Set(), publication: null, overview: null, importConfig: null, loadId: 0 };
 let importRevision = 0;
 let importItems = [];
 let importSelected = new Set();
@@ -37,13 +37,12 @@ document.addEventListener('keydown', (event) => {
   }
 });
 const escapeHtml = (value) => String(value ?? '').replace(/[&<>"']/g, (character) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[character]));
-const labels = { sources: ['影视源库', 'SOURCE LIBRARY', '你的影视源，一处管理。', '整理、检测、发布。让电视端只需要一个配置地址。'], rules: ['广告规则', 'AD RULE WORKSPACE', '先看清命中，再决定过滤。', '每条规则绑定一个源，保留可解释、可回退的处理边界。'], publication: ['配置发布', 'CONFIGURATION RELEASES', '让配置更新，有迹可循。', '草稿与发布分离。维护源库时，不打扰正在看电视的人。'], events: ['操作记录', 'ACTIVITY LOG', '每一次维护，都有记录。', '查看源变更、发布版本和广告规则预览记录。'] };
+const labels = { sources: ['影视源库', 'SOURCE LIBRARY', '你的影视源，一处管理。', '整理、检测、发布。让电视端只需要一个配置地址。'], publication: ['配置发布', 'CONFIGURATION RELEASES', '让配置更新，有迹可循。', '草稿与发布分离。维护源库时，不打扰正在看电视的人。'], events: ['操作记录', 'ACTIVITY LOG', '每一次维护，都有记录。', '查看源变更和发布记录。'] };
 labels.live = ['直播源库', 'IPTV LIBRARY', '管理 IPTV 直播源', '添加 M3U、M3U8、TXT 频道清单，或从 TVBox 订阅勾选直播源。'];
 labels.links = ['接口源库', 'SUBSCRIPTION LIBRARY', '收藏和检查订阅地址', '通过检测的地址会出现在导入选项中，失败的地址留在这里。'];
 labels.account = ['账号设置', 'ADMIN ACCESS', '管理后台登录', '维护管理员用户名和密码。'];
 labels.software = ['软件源库', 'TV SOFTWARE', '管理电视软件下载', '上传 APK 或添加下载链接，访客可以在订阅展示页下载。'];
 let toastTimer;
-let scanDialogId = 0;
 const sourceTypeSelect = element('source-form').elements.type;
 
 function updateSourceType() {
@@ -92,15 +91,6 @@ function safeHost(url) {
   try { const parsed = new URL(url); return parsed.host + parsed.pathname; } catch { return '地址无效'; }
 }
 
-function download(content, name, type = 'text/plain') {
-  const url = URL.createObjectURL(new Blob([content], { type }));
-  const anchor = document.createElement('a');
-  anchor.href = url;
-  anchor.download = name;
-  anchor.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
-
 async function refreshMeta() {
   const [overview, publication] = await Promise.all([api('/api/overview'), api('/api/publication')]);
   state.overview = overview;
@@ -145,17 +135,12 @@ async function loadSources() {
   state.sourceTotal = result.total;
   state.selected.clear();
   renderSelection();
-  element('source-rows').innerHTML = result.items.map((source) => `<tr><td class="check-cell"><input type="checkbox" data-select="${source.id}" aria-label="选择 ${escapeHtml(source.name)}"></td><td><div class="source-name"><span class="source-icon">JSON</span><div><strong title="${escapeHtml(source.name)}">${escapeHtml(source.name)}</strong><small title="${escapeHtml(safeHost(source.api))}">${escapeHtml(safeHost(source.api))}</small></div></div></td><td><span class="group-tag">${escapeHtml(source.group)}</span></td><td><span class="badge ${source.enabled ? '' : 'off'}">${source.enabled ? '● 已启用' : '○ 已停用'}</span><small class="health-text" title="${escapeHtml(source.health)}">${escapeHtml(source.health)}</small></td><td><div class="row-actions"><button data-action="edit-source" data-id="${source.id}">编辑</button><button data-action="check-source" data-id="${source.id}">检测</button><button data-action="add-rule" data-id="${source.id}">规则</button><button data-action="delete-source" data-id="${source.id}" class="danger">删除</button></div></td></tr>`).join('');
+  element('source-rows').innerHTML = result.items.map((source) => `<tr><td class="check-cell"><input type="checkbox" data-select="${source.id}" aria-label="选择 ${escapeHtml(source.name)}"></td><td><div class="source-name"><span class="source-icon">JSON</span><div><strong title="${escapeHtml(source.name)}">${escapeHtml(source.name)}</strong><small title="${escapeHtml(safeHost(source.api))}">${escapeHtml(safeHost(source.api))}</small></div></div></td><td><span class="group-tag">${escapeHtml(source.group)}</span></td><td><span class="badge ${source.enabled ? '' : 'off'}">${source.enabled ? '● 已启用' : '○ 已停用'}</span><small class="health-text" title="${escapeHtml(source.health)}">${escapeHtml(source.health)}</small></td><td><div class="row-actions"><button data-action="edit-source" data-id="${source.id}">编辑</button><button data-action="check-source" data-id="${source.id}">检测</button><button data-action="delete-source" data-id="${source.id}" class="danger">删除</button></div></td></tr>`).join('');
   element('source-empty').hidden = result.total > 0;
   element('source-rows').querySelectorAll('.source-icon').forEach((icon, index) => {
     const source = result.items[index];
     icon.textContent = ({ 0: 'XML', 1: 'JSON', 3: '插件' })[source.type];
     const check = icon.closest('tr').querySelector('[data-action="check-source"]');
-    const scan = document.createElement('button');
-    scan.dataset.action = 'ad-scan';
-    scan.dataset.id = source.id;
-    scan.textContent = '广告抽查';
-    check.after(scan);
     if (source.type === 3) {
       check.disabled = true;
       check.title = '请在 TVBox 客户端验证插件源';
@@ -166,11 +151,6 @@ async function loadSources() {
   element('page-info').textContent = `共 ${result.total} 个源 · 第 ${state.page} / ${Math.max(1, Math.ceil(result.total / 25))} 页`;
   element('previous-page').disabled = state.page <= 1;
   element('next-page').disabled = state.page * 25 >= result.total;
-}
-
-async function loadRules() {
-  state.rules = await api('/api/rules');
-  element('rule-cards').innerHTML = state.rules.length ? state.rules.map((rule) => `<article class="panel rule-card"><span class="eyebrow">${escapeHtml(rule.source_name)} · 仅预览</span><h3>${escapeHtml(rule.name)}</h3><p>最多删除 ${(rule.max_removed_ratio * 100).toFixed(0)}% 的总时长；超过即停止过滤。</p><pre>${escapeHtml(rule.patterns.join('\n'))}</pre><footer><button class="secondary" data-action="preview-rule" data-id="${rule.id}">预览清单 →</button><button class="text-button" data-action="edit-rule" data-id="${rule.id}">编辑</button><button class="text-button danger" data-action="delete-rule" data-id="${rule.id}">删除</button></footer></article>`).join('') : '<div class="panel empty"><div class="empty-symbol">⌁</div><h3>先确认广告，再记录特征</h3><p>在源库中点击某个源的“规则”，<br>为它保存已经确认的广告地址特征。</p><button class="secondary" data-view="sources">前往源库 →</button></div>';
 }
 
 function renderPublications() {
@@ -195,8 +175,8 @@ async function switchView(view) {
   element('page-subtitle').textContent = subtitle;
   const action = element('heading-action');
   action.hidden = view === 'events';
-  action.dataset.action = view === 'publication' ? 'publish' : view === 'rules' ? 'go-sources' : 'add-source';
-  action.textContent = view === 'publication' ? '↗ 发布当前配置' : view === 'rules' ? '前往源库创建规则' : '＋ 添加影视源';
+  action.dataset.action = view === 'publication' ? 'publish' : 'add-source';
+  action.textContent = view === 'publication' ? '↗ 发布当前配置' : '＋ 添加影视源';
   if (view === 'live') {
     action.dataset.action = 'add-live';
     action.textContent = '＋ 添加直播源';
@@ -216,7 +196,6 @@ async function switchView(view) {
   await refreshMeta();
   if (view === 'sources') await loadSources();
   if (view === 'live') await loadLiveSources();
-  if (view === 'rules') await loadRules();
   if (view === 'links') await loadSubscriptionLinks();
   if (view === 'software') await loadSoftware();
 }
@@ -319,6 +298,8 @@ function sourceDialog(source = null) {
 async function action(name, id) {
   if (name === 'add-software') {
     softwareForm.reset();
+    element('software-dialog-title').textContent = '添加软件源';
+    softwareForm.querySelector('[type="submit"]').textContent = '添加软件';
     updateSoftwareForm();
     element('software-dialog').showModal();
   }
@@ -355,29 +336,16 @@ async function action(name, id) {
   }
   if (name === 'add-source') sourceDialog();
   if (name === 'edit-source') sourceDialog(source);
-  if (name === 'go-sources') await switchView('sources');
   if (name === 'logout') { await post('/api/logout'); showLogin(); }
-  if (name === 'delete-source' && confirm(`删除“${source.name}”？关联的规则也会删除。已发布快照不受影响，需重新发布。`)) {
+  if (name === 'delete-source' && confirm(`删除“${source.name}”？已发布快照不受影响，需重新发布。`)) {
     await api(`/api/sources/${id}`, { method: 'DELETE' });
     await refreshMeta(); await loadSources(); notify('影视源已删除；发布配置后电视端才会更新');
   }
   if (name === 'check-source') {
     const result = await post(`/api/sources/${id}/check`);
-    notify(`${source.name}：${result.health}。实际播放仍需客户端验证。`);
+    const note = source.type === 3 ? '片单和播放仍需在 TVBox 验证。' : '实际播放仍需客户端验证。';
+    notify(`${source.name}：${result.health}。${note}`);
     await loadSources();
-  }
-  if (name === 'ad-scan') {
-    const form = element('ad-scan-form');
-    form.reset();
-    form.dataset.sourceId = id;
-    scanDialogId += 1;
-    const plugin = source.type === 3;
-    form.elements.playlist_url.required = plugin;
-    element('ad-scan-source').textContent = source.name;
-    element('ad-scan-url-label').textContent = plugin ? '点播 M3U8 地址（必填）' : '点播 M3U8 地址（选填）';
-    element('ad-scan-help').textContent = plugin ? '在 TVBox 播放后填入实际媒体清单地址；不会运行插件。' : '留空时，抽查首页最多两部影片，每部只查一条线路的一个剧集。';
-    element('ad-scan-result').textContent = '';
-    element('ad-scan-dialog').showModal();
   }
   if (name === 'previous-page' || name === 'next-page') { state.page += name === 'next-page' ? 1 : -1; await loadSources(); }
   if (name === 'clear-selection') { state.selected.clear(); document.querySelectorAll('[data-select]').forEach((input) => { input.checked = false; }); renderSelection(); }
@@ -387,7 +355,7 @@ async function action(name, id) {
   }
   if (name === 'batch-delete') {
     const ids = [...state.selected];
-    if (!ids.length || !confirm(`删除所选的 ${ids.length} 个影视源？关联的广告规则也会删除。已发布订阅不受影响，需重新发布。`)) return;
+    if (!ids.length || !confirm(`删除所选的 ${ids.length} 个影视源？已发布订阅不受影响，需重新发布。`)) return;
     const result = await post('/api/sources/batch-delete', { ids });
     await refreshMeta(); await loadSources(); notify(`已删除 ${result.deleted} 个影视源；重新发布后电视端才会更新`);
   }
@@ -437,36 +405,6 @@ async function action(name, id) {
     if (state.view === 'live') await loadLiveSources(); else await loadSources();
     notify(`已导入 ${result.created + result.updated} 个影视源、${result.live_count} 组直播；尚未发布`);
   }
-  if (name === 'add-rule') {
-    const form = element('rule-form'); form.reset(); form.elements.source_id.value = id;
-    form.dataset.ruleId = '';
-    form.querySelector('h2').textContent = '创建源专属规则';
-    element('rule-source-name').textContent = `关联源：${source.name}（${source.key}）`;
-    element('rule-dialog').showModal();
-  }
-  if (name === 'edit-rule') {
-    const rule = state.rules.find((item) => item.id === id);
-    const form = element('rule-form'); form.reset();
-    form.dataset.ruleId = id;
-    form.querySelector('h2').textContent = '编辑源专属规则';
-    form.elements.source_id.value = rule.source_id;
-    form.elements.name.value = rule.name;
-    form.elements.patterns.value = rule.patterns.join('\n');
-    form.elements.ratio.value = Math.round(rule.max_removed_ratio * 100);
-    element('rule-source-name').textContent = `关联源：${rule.source_name}`;
-    element('rule-dialog').showModal();
-  }
-  if (name === 'delete-rule' && confirm('删除这条预览规则？')) {
-    await api(`/api/rules/${id}`, { method: 'DELETE' }); await loadRules(); notify('规则已删除');
-  }
-  if (name === 'preview-rule') {
-    const rule = state.rules.find((item) => item.id === id);
-    const form = element('preview-form'); form.reset(); form.elements.rule_id.value = id;
-    state.preview = null; element('preview-result').hidden = true;
-    element('preview-rule-name').textContent = `${rule.source_name} / ${rule.name} · 仅分析，不自动应用到播放`;
-    element('preview-dialog').showModal();
-  }
-  if (name === 'download-preview' && state.preview?.safe) download(state.preview.manifest, 'iBoxAPI-preview.m3u8', 'application/vnd.apple.mpegurl');
 }
 
 document.addEventListener('click', async (event) => {
@@ -650,38 +588,6 @@ onSubmit('import-form', async () => {
   renderImportItems();
 });
 
-onSubmit('rule-form', async (form) => {
-  const body = { name: form.elements.name.value, source_id: Number(form.elements.source_id.value), patterns: form.elements.patterns.value.split('\n').map((pattern) => pattern.trim()).filter(Boolean), max_removed_ratio: Number(form.elements.ratio.value) / 100 };
-  const id = form.dataset.ruleId;
-  await api(id ? `/api/rules/${id}` : '/api/rules', { method: id ? 'PUT' : 'POST', body: JSON.stringify(body) });
-  element('rule-dialog').close(); await switchView('rules'); notify('规则已保存，仅用于预览，不会自动修改播放');
-});
-
-onSubmit('ad-scan-form', async (form) => {
-  const dialogId = scanDialogId;
-  const output = element('ad-scan-result');
-  const input = form.elements.playlist_url;
-  const playlistUrl = input.value.trim();
-  const status = { clues: '发现线索', no_clues: '未发现线索', unavailable: '无法检测' };
-  output.textContent = '正在抽查，最多等待 30 秒…';
-  input.readOnly = true;
-  try {
-    const result = await post(`/api/sources/${form.dataset.sourceId}/ad-scan`, { playlist_url: playlistUrl || null });
-    if (dialogId !== scanDialogId || !element('ad-scan-dialog').open) return;
-    output.innerHTML = `<div class="notice"><strong>${status[result.status]}</strong><p>${result.pattern_count ? `已检查 ${result.pattern_count} 条地址特征及插播标记。` : '本源没有地址特征规则，只检查插播标记。'}未发现线索不代表无广告。</p></div><ul class="scan-samples">${result.samples.map((sample) => `<li><strong>${escapeHtml([sample.title, sample.episode, sample.route].filter(Boolean).join(' · '))}</strong><small>${status[sample.status]} · ${sample.reason ? escapeHtml(sample.reason) : `检查 ${sample.segment_count} 个分片，命中 ${sample.matched_count} 个（${sample.matched_seconds == null ? '时长未知' : `清单标注 ${sample.matched_seconds.toFixed(1)} 秒`}），插播标记 ${sample.marker_count} 个`}</small></li>`).join('')}</ul>`;
-  } catch (error) {
-    if (dialogId === scanDialogId && element('ad-scan-dialog').open) output.textContent = error.message || '抽查失败，请重试';
-  } finally { input.readOnly = false; }
-});
-
-onSubmit('preview-form', async (form) => {
-  state.preview = null; element('preview-result').hidden = true;
-  const result = await post('/api/preview', { rule_id: Number(form.elements.rule_id.value), base_url: form.elements.base_url.value, manifest: form.elements.manifest.value });
-  state.preview = result;
-  element('preview-result').hidden = false;
-  element('preview-result').innerHTML = `<div class="notice"><strong>${result.safe ? '分析完成' : '触发误删保护'} · 命中 ${result.matched_count} 个分片 / ${result.matched_seconds.toFixed(1)} 秒 / ${(result.removed_ratio * 100).toFixed(1)}%</strong><p>${escapeHtml(result.reason)}。完整时长 ${result.total_seconds.toFixed(1)} 秒。</p></div><div class="table-scroll"><table><thead><tr><th>序号</th><th>时长</th><th>分片地址</th><th>结果</th></tr></thead><tbody>${result.segments.map((segment) => `<tr class="${segment.matches.length ? 'match-row' : ''}"><td>${segment.index}</td><td>${segment.duration}s</td><td class="url-cell" title="${escapeHtml(segment.url)}">${escapeHtml(segment.url)}</td><td title="${escapeHtml(segment.matches.join(', '))}">${segment.matches.length ? '命中特征' : '保留'}</td></tr>`).join('')}</tbody></table></div><footer class="dialog-footer"><span class="muted">导出后请自行播放验证，电视端配置不会改变。</span><button type="button" class="primary" data-action="download-preview" ${result.safe ? '' : 'disabled'}>导出预览清单</button></footer>`;
-});
-
 element('select-all').addEventListener('change', (event) => {
   state.selected = new Set(event.target.checked ? state.sources.map((source) => source.id) : []);
   document.querySelectorAll('[data-select]').forEach((input) => { input.checked = event.target.checked; }); renderSelection();
@@ -733,18 +639,37 @@ const softwarePresets = {
   just: ['Just (Video) Player', '支持 Android TV 的视频播放器。', 'https://github.com/moneytoo/Player/releases'],
 };
 function updateSoftwareForm() {
-  const upload = softwareForm.elements.kind.value === 'apk';
+  const upload = softwareForm.elements.kind.value === 'package';
   element('software-url-label').hidden = upload;
-  element('software-apk-label').hidden = !upload;
+  element('software-platform-label').hidden = upload;
+  element('software-package-label').hidden = !upload;
   softwareForm.elements.url.required = !upload;
-  softwareForm.elements.apk.required = upload;
+  softwareForm.elements.package_file.required = upload;
 }
+const softwarePlatforms = { android: 'Android', ios: 'iOS', macos: 'macOS', windows: 'Windows', linux: 'Linux' };
 async function loadSoftware() {
   const result = await api('/api/software');
   softwareItems = result.items;
-  element('nav-software-count').textContent = softwareItems.length;
+  element('nav-software-count').textContent = new Set(softwareItems.map((item) => item.name)).size;
   element('software-empty').hidden = softwareItems.length > 0;
-  element('software-rows').innerHTML = softwareItems.map((item) => `<tr><td><strong>${escapeHtml(item.name)}</strong><p>${escapeHtml(item.description)}</p></td><td>${item.size ? `APK · ${(item.size / 1048576).toFixed(1)} MiB` : '下载链接'}</td><td><div class="row-actions"><button class="text-button" data-software-edit="${item.id}">编辑</button><button class="text-button danger" data-software-delete="${item.id}" data-name="${escapeHtml(item.name)}">删除</button></div></td></tr>`).join('');
+  const rows = element('software-rows');
+  rows.innerHTML = softwareItems.map((item) => {
+    const initial = Array.from(item.name).find((character) => /[\p{L}\p{N}]/u.test(character))?.toUpperCase() ?? '↓';
+    const platform = softwarePlatforms[item.platform];
+    const method = item.size ? `${platform || '安装包'} · ${(item.size / 1048576).toFixed(1)} MiB` : platform ? `${platform} · 下载链接` : '下载链接';
+    const variant = item.variant ? `<small class="software-admin-variant">${escapeHtml(item.variant)}</small>` : '';
+    return `<tr><td><div class="admin-software-entry"><span class="admin-software-icon" aria-hidden="true">${escapeHtml(initial)}</span><div><strong>${escapeHtml(item.name)}</strong>${variant}<p>${escapeHtml(item.description)}</p></div></div></td><td>${escapeHtml(method)}</td><td><div class="row-actions"><button class="text-button" data-software-add-variant="${item.id}">添加版本</button><button class="text-button" data-software-edit="${item.id}">编辑版本</button><button class="text-button danger" data-software-delete="${item.id}" data-name="${escapeHtml(item.name)}" data-variant="${escapeHtml(item.variant)}">删除版本</button></div></td></tr>`;
+  }).join('');
+  rows.querySelectorAll('.admin-software-icon').forEach((tile, index) => {
+    const url = softwareItems[index].icon_url;
+    if (!url) return;
+    const icon = document.createElement('img');
+    icon.alt = '';
+    icon.loading = 'lazy';
+    icon.addEventListener('error', () => icon.remove(), { once: true });
+    tile.append(icon);
+    icon.src = url;
+  });
 }
 async function softwareAction(button, operation) {
   button.disabled = true;
@@ -752,38 +677,73 @@ async function softwareAction(button, operation) {
   catch (error) { notify(error.message, true); }
   finally { button.disabled = false; }
 }
+function selectedSoftwareIcon(input) {
+  const file = input.files[0];
+  if (file && file.size > 2 * 1048576) throw new Error('图标最大支持 2 MiB');
+  return file;
+}
+function uploadSoftwareIcon(id, file) {
+  return api(`/api/software/${id}/icon`, { method: 'PUT', body: file, headers: { 'Content-Type': 'application/octet-stream' } });
+}
+softwareEditForm.elements.icon_file.addEventListener('change', () => {
+  if (softwareEditForm.elements.icon_file.files.length) softwareEditForm.elements.remove_icon.checked = false;
+});
+softwareEditForm.elements.remove_icon.addEventListener('change', () => {
+  if (softwareEditForm.elements.remove_icon.checked) softwareEditForm.elements.icon_file.value = '';
+});
 softwareForm.elements.kind.addEventListener('change', updateSoftwareForm);
 element('software-presets').addEventListener('change', (event) => {
   const preset = softwarePresets[event.target.value];
   if (!preset) return;
   [softwareForm.elements.name.value, softwareForm.elements.description.value, softwareForm.elements.url.value] = preset;
   softwareForm.elements.kind.value = 'link';
+  softwareForm.elements.platform.value = 'android';
   updateSoftwareForm();
 });
 softwareForm.addEventListener('submit', (event) => {
   event.preventDefault();
   return softwareAction(event.submitter, async () => {
-    const { name, description, url, kind, apk } = softwareForm.elements;
-    if (kind.value === 'apk') {
-      const file = apk.files[0];
-      if (!file || file.size > 128 * 1048576) throw new Error('请选择不超过 128 MiB 的 APK');
-      const query = new URLSearchParams({ name: name.value, description: description.value });
-      await api(`/api/software/apk?${query}`, { method: 'POST', body: file, headers: { 'Content-Type': 'application/vnd.android.package-archive' } });
-    } else await post('/api/software', { name: name.value, description: description.value, url: url.value });
+      const { name, description, variant, url, kind, platform, package_file, icon_file } = softwareForm.elements;
+    const icon = selectedSoftwareIcon(icon_file);
+    let created;
+    if (kind.value === 'package') {
+      const file = package_file.files[0];
+      if (!file || file.size > 128 * 1048576) throw new Error('请选择不超过 128 MiB 的安装包');
+      const query = new URLSearchParams({ name: name.value, description: description.value, variant: variant.value, filename: file.name });
+      created = await api(`/api/software/package?${query}`, { method: 'POST', body: file, headers: { 'Content-Type': 'application/octet-stream' } });
+    } else created = await post('/api/software', { name: name.value, description: description.value, variant: variant.value, url: url.value, platform: platform.value });
+    let iconError;
+    if (icon) {
+      try { await uploadSoftwareIcon(created.id, icon); }
+      catch (error) { iconError = error; }
+    }
+    const addedName = name.value;
+    const addedVariant = variant.value;
     softwareForm.reset();
+    element('software-dialog-title').textContent = '添加软件源';
+    softwareForm.querySelector('[type="submit"]').textContent = '添加软件';
     updateSoftwareForm();
     await loadSoftware();
     element('software-dialog').close();
-    notify('已添加到软件源库');
+    if (iconError) notify(`软件已添加，图标未保存：${iconError.message}。可在「编辑」中重试`, true);
+    else notify(`已添加「${addedName}」${addedVariant ? `· ${addedVariant}` : ''}`);
   });
 });
 softwareEditForm.addEventListener('submit', (event) => {
   event.preventDefault();
   return softwareAction(event.submitter, async () => {
-    const { app_id, name, description, url } = softwareEditForm.elements;
-    const body = { name: name.value, description: description.value };
-    if (!url.disabled) body.url = url.value;
+    const { app_id, name, description, variant, url, platform, icon_file, remove_icon } = softwareEditForm.elements;
+    const icon = selectedSoftwareIcon(icon_file);
+    const body = { name: name.value, description: description.value, variant: variant.value };
+    if (!url.disabled) Object.assign(body, { url: url.value, platform: platform.value });
     await api(`/api/software/${app_id.value}`, { method: 'PUT', body: JSON.stringify(body) });
+    try {
+      if (icon) await uploadSoftwareIcon(app_id.value, icon);
+      else if (remove_icon.checked) await api(`/api/software/${app_id.value}/icon`, { method: 'DELETE' });
+    } catch (error) {
+      await loadSoftware();
+      throw new Error(`软件资料已保存，图标未更改：${error.message}`);
+    }
     softwareEditDialog.close();
     await loadSoftware();
     notify('软件资料已更新');
@@ -792,22 +752,39 @@ softwareEditForm.addEventListener('submit', (event) => {
 element('software-rows').addEventListener('click', (event) => {
   const button = event.target.closest('button');
   if (!button) return;
+  if (button.dataset.softwareAddVariant) {
+    const item = softwareItems.find((entry) => entry.id === Number(button.dataset.softwareAddVariant));
+    if (!item) return;
+    softwareForm.reset();
+    softwareForm.elements.name.value = item.name;
+    softwareForm.elements.description.value = item.description;
+    element('software-dialog-title').textContent = '为软件添加版本';
+    softwareForm.querySelector('[type="submit"]').textContent = '添加版本';
+    updateSoftwareForm();
+    element('software-dialog').showModal();
+    return;
+  }
   if (button.dataset.softwareEdit) {
     const item = softwareItems.find((entry) => entry.id === Number(button.dataset.softwareEdit));
     if (!item) return;
-    const { app_id, name, description, url } = softwareEditForm.elements;
+    softwareEditForm.reset();
+    const { app_id, name, description, variant, url, platform } = softwareEditForm.elements;
+    element('software-remove-icon').hidden = !item.has_custom_icon;
     app_id.value = item.id;
     name.value = item.name;
+    variant.value = item.variant || '';
     description.value = item.description;
     url.value = item.url;
     url.disabled = Boolean(item.size);
     url.required = !item.size;
     element('software-edit-url').hidden = Boolean(item.size);
+    platform.value = item.platform || '';
+    element('software-edit-platform').hidden = Boolean(item.size);
     element('software-edit-apk').hidden = !item.size;
     softwareEditDialog.showModal();
     return;
   }
-  if (button.dataset.softwareDelete && confirm(`从下载页移除「${button.dataset.name}」？不会卸载电视上的应用。`)) {
+  if (button.dataset.softwareDelete && confirm(`删除「${button.dataset.name}」${button.dataset.variant ? `· ${button.dataset.variant}」` : '」的这个版本'}？不会卸载电视上的应用。`)) {
     return softwareAction(button, async () => {
       await api(`/api/software/${button.dataset.softwareDelete}`, { method: 'DELETE' });
       await loadSoftware();
@@ -818,7 +795,6 @@ element('software-rows').addEventListener('click', (event) => {
 
 element('feed-url').addEventListener('click', (event) => { event.target.type = 'text'; event.target.select(); });
 element('feed-url').addEventListener('blur', (event) => { event.target.type = 'password'; });
-element('preview-form').addEventListener('input', () => { state.preview = null; element('preview-result').hidden = true; });
 document.querySelectorAll('dialog').forEach((dialog) => dialog.addEventListener('close', () => { if (dialog.contains(element('toast'))) document.body.append(element('toast')); }));
 
 (async () => {

@@ -17,10 +17,6 @@ class Store:
                     body TEXT NOT NULL, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
                     health TEXT NOT NULL DEFAULT '未检测'
                 );
-                CREATE TABLE IF NOT EXISTS rules (
-                    id INTEGER PRIMARY KEY, source_id INTEGER NOT NULL REFERENCES sources(id) ON DELETE CASCADE,
-                    body TEXT NOT NULL
-                );
                 CREATE TABLE IF NOT EXISTS live_sources (
                     id INTEGER PRIMARY KEY AUTOINCREMENT, body TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1
                 );
@@ -35,7 +31,9 @@ class Store:
                 CREATE TABLE IF NOT EXISTS tv_apps (
                     id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL,
                     description TEXT NOT NULL, url TEXT NOT NULL,
-                    apk_key TEXT, size INTEGER NOT NULL DEFAULT 0
+                    apk_key TEXT, size INTEGER NOT NULL DEFAULT 0,
+                    platform TEXT NOT NULL DEFAULT '', custom_icon BLOB,
+                    package_filename TEXT NOT NULL DEFAULT '', variant TEXT NOT NULL DEFAULT ''
                 );
                 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS sessions (token TEXT PRIMARY KEY, expires REAL NOT NULL);
@@ -45,7 +43,6 @@ class Store:
                 );
                 CREATE INDEX IF NOT EXISTS sources_group ON sources(json_extract(body, '$.group'));
                 CREATE INDEX IF NOT EXISTS sources_order ON sources(json_extract(body, '$.order'), id);
-                CREATE INDEX IF NOT EXISTS rules_source ON rules(source_id);
             """)
             connection.execute("INSERT OR IGNORE INTO settings VALUES ('token', ?)", (secrets.token_urlsafe(32),))
             connection.execute("INSERT OR IGNORE INTO settings VALUES ('active_publication', '0')")
@@ -53,6 +50,15 @@ class Store:
             connection.execute("INSERT OR IGNORE INTO settings VALUES ('admin_credentials', '')")
             connection.execute("INSERT OR IGNORE INTO settings VALUES ('tvbox_globals', ?)", ('{"parses":[],"flags":[]}',))
             self.migrate_live_sources(connection)
+            software_columns = {row[1] for row in connection.execute('PRAGMA table_info(tv_apps)')}
+            if 'platform' not in software_columns:
+                connection.execute("ALTER TABLE tv_apps ADD COLUMN platform TEXT NOT NULL DEFAULT ''")
+            if 'custom_icon' not in software_columns:
+                connection.execute('ALTER TABLE tv_apps ADD COLUMN custom_icon BLOB')
+            if 'package_filename' not in software_columns:
+                connection.execute("ALTER TABLE tv_apps ADD COLUMN package_filename TEXT NOT NULL DEFAULT ''")
+            if 'variant' not in software_columns:
+                connection.execute("ALTER TABLE tv_apps ADD COLUMN variant TEXT NOT NULL DEFAULT ''")
             self.remove_legacy_catalog(connection)
             self.remove_legacy_automation(connection)
             self.remove_grouped_live_publications(connection)

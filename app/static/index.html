@@ -22,7 +22,6 @@
         <button data-view="sources" class="nav-item active"><span>▤</span>影视源库<b id="nav-count">0</b></button>
         <button data-view="live" class="nav-item"><span>◉</span>直播源库<b id="nav-live-count">0</b></button>
         <button data-view="links" class="nav-item"><span>↔</span>接口源库<b id="nav-link-count">—</b></button>
-        <button data-view="rules" class="nav-item"><span>⌁</span>广告规则<em>预览</em></button>
         <button data-view="publication" class="nav-item"><span>↗</span>配置发布</button>
         <button data-view="account" class="nav-item"><span>⚙</span>账号设置</button>
         <button data-view="software" class="nav-item"><span>↓</span>软件源库<b id="nav-software-count">—</b></button>
@@ -54,7 +53,6 @@
             <p class="footnote">支持 type=1 JSON / type=0 XML 采集源 · 接口可用不代表实际播放已验证 · 不执行外部爬虫或插件</p>
           </div><aside class="publish-rail">
             <div class="panel publishing-card"><span class="eyebrow">TO YOUR SCREEN</span><h2>一个地址，<br>连接你的电视。</h2><div class="route-map"><div><span class="route-node">▤</span><section><strong>源库草稿</strong><small id="draft-label">0 个启用源</small></section></div><div class="route-connector">发布快照 ↓</div><div><span class="route-node filled">↗</span><section><strong>TVBox 配置</strong><small id="active-label">尚未发布</small></section></div></div><button class="primary full" data-action="publish">发布当前配置</button><button class="secondary full" data-action="copy-feed">复制订阅地址</button><p>源库更新不会影响已发布版本。<br>确认后发布，也可以随时回滚。</p></div>
-            <div class="rule-note"><span>⌁</span><h3>广告规则，先预览再判断。</h3><p>按源保存地址特征，查看命中分片与时长。当前不自动修改电视端播放，避免误删正片。</p><button class="text-button" data-view="rules">查看广告规则 →</button></div>
           </aside></div>
         </section>
         <section id="links-view" class="view" hidden>
@@ -73,7 +71,6 @@
           </div>
           <div class="notice live-note"><strong>IPTV 和影视共用一个订阅地址</strong><p>重新发布后，电视刷新订阅才能看到变化。部分 Box 版本只读第一份 IPTV 清单，或优先使用电视设置里的直播地址。</p><button class="text-button" data-view="publication">前往配置发布 →</button></div>
         </section>
-        <section id="rules-view" class="view" hidden><div class="notice"><strong>当前为规则预览工具，不是自动去广告服务。</strong><p>支持未加密的简单点播 M3U8。粘贴清单进行本地分析，不请求清单中的地址；加密、多轨、直播和画面内广告不处理。</p></div><div id="rule-cards" class="rule-grid"></div></section>
         <section id="publication-view" class="view" hidden>
           <div class="panel subscription-panel"><div><span class="eyebrow">PRIVATE · 带令牌</span><h2>私密订阅地址</h2><p>地址包含访问令牌，请像密码一样保管。公网部署请使用 HTTPS。</p></div><div class="subscription-actions"><button class="primary" data-action="copy-feed">复制订阅地址</button><button class="secondary danger" data-action="rotate">重置地址</button></div><label class="subscription-url">订阅地址（点击显示）<input id="feed-url" type="password" readonly autocomplete="off" aria-label="订阅地址"></label></div>
           <div class="panel subscription-panel short-panel"><div><span class="eyebrow">PUBLIC · 无需令牌</span><h2>根地址订阅</h2><p id="short-feed-status" aria-live="polite">默认关闭。开启后，任何能访问服务的人都能读取已发布的订阅。后台入口为 <a href="/admin">/admin</a>。</p></div><div class="subscription-actions"><button class="secondary" id="toggle-short-feed" data-action="toggle-short-feed">启用短地址</button><button class="primary" id="copy-short-feed" data-action="copy-short-feed" hidden>复制短地址</button></div><label class="subscription-url" id="short-url-label" hidden>短地址<input id="short-feed-url" readonly aria-label="短地址"></label></div>
@@ -95,11 +92,14 @@
     <header class="dialog-heading"><div><span class="eyebrow">APP DIRECTORY</span><h2 id="software-dialog-title">添加软件源</h2></div><button type="button" data-close class="icon-button" aria-label="关闭">×</button></header>
     <p>新增后立即显示在订阅展示页，无需重新发布。</p>
     <label>常用软件<select id="software-presets"><option value="">自定义软件</option><option value="vlc">VLC for Android</option><option value="just">Just (Video) Player</option></select></label>
-    <label>软件名称<input name="name" required maxlength="100" placeholder="例如：CleanYouTV"></label>
+    <label>软件名称<input name="name" required maxlength="100" placeholder="例如：CleanYouTV"><small class="muted">相同名称会合并到首页同一张卡片。</small></label>
+    <label>版本名称（可选）<input name="variant" maxlength="80" placeholder="例如：64 位通用版、海信专版"></label>
     <label>使用说明（可选）<input name="description" maxlength="300"></label>
-    <label>提供方式<select name="kind"><option value="link">官方下载链接</option><option value="apk">上传 APK</option></select></label>
+    <label>提供方式<select name="kind"><option value="link">官方下载链接</option><option value="package">上传安装包</option></select></label>
+    <label id="software-platform-label">平台<select name="platform"><option value="">未指定</option><option value="android">Android</option><option value="ios">iOS</option><option value="macos">macOS</option><option value="windows">Windows</option><option value="linux">Linux</option></select></label>
     <label id="software-url-label">HTTPS 下载链接<input name="url" type="url" maxlength="2048" required></label>
-    <label id="software-apk-label" hidden>单个 APK（最多 128 MiB）<input name="apk" type="file" accept=".apk"></label>
+    <label id="software-package-label" hidden>安装包（按扩展名识别平台，最多 128 MiB）<input name="package_file" type="file" accept=".apk,.ipa,.dmg,.pkg,.zip,.exe,.msi,.deb,.rpm,.appimage"></label>
+    <label>自定义图标（可选）<input name="icon_file" type="file" accept="image/png,image/jpeg,image/webp" aria-describedby="software-icon-hint"><small id="software-icon-hint" class="muted">PNG、JPG、WebP，最多 2 MiB。</small></label>
     <footer class="dialog-footer"><button type="button" class="secondary" data-close>取消</button><button type="submit" class="primary">添加软件</button></footer>
   </form></dialog>
   <dialog id="account-dialog" class="management-dialog" aria-labelledby="account-dialog-title"><form id="account-form">
@@ -114,9 +114,13 @@
     <header class="dialog-heading"><div><span class="eyebrow">TV SOFTWARE</span><h2 id="software-edit-title">编辑软件</h2></div><button type="button" data-close class="icon-button" aria-label="关闭">×</button></header>
     <input type="hidden" name="app_id">
     <label>软件名称<input name="name" required maxlength="100"></label>
+    <label>版本名称（可选）<input name="variant" maxlength="80" placeholder="例如：64 位通用版"></label>
     <label>软件说明<textarea name="description" rows="3" maxlength="300"></textarea></label>
     <label id="software-edit-url">HTTPS 下载地址<input name="url" type="url" maxlength="2048"></label>
-    <p id="software-edit-apk" class="muted" hidden>只更新软件资料，保留已上传的 APK 和下载地址。</p>
+    <label id="software-edit-platform">平台<select name="platform"><option value="">未指定</option><option value="android">Android</option><option value="ios">iOS</option><option value="macos">macOS</option><option value="windows">Windows</option><option value="linux">Linux</option></select></label>
+    <p id="software-edit-apk" class="muted" hidden>只更新软件资料，保留已上传的安装包和下载地址。</p>
+    <label>自定义图标（可选）<input name="icon_file" type="file" accept="image/png,image/jpeg,image/webp" aria-describedby="software-edit-icon-hint"><small id="software-edit-icon-hint" class="muted">PNG、JPG、WebP，最多 2 MiB。选择新图片可替换图标。</small></label>
+    <label id="software-remove-icon" class="software-icon-choice" hidden><input name="remove_icon" type="checkbox">移除自定义图标，恢复默认显示</label>
     <footer class="dialog-footer"><button type="button" data-close class="secondary">取消</button><button type="submit" class="primary">保存修改</button></footer>
   </form></dialog>
   <dialog id="source-dialog"><form id="source-form">
@@ -161,18 +165,6 @@
       <div id="import-link-options" class="subscription-picker-options" hidden></div>
     </div>
     <label>或选择 JSON 文件（最多 2 MB）<input type="file" id="import-file" accept=".json,application/json"></label><label>或粘贴配置 JSON<textarea id="import-json" rows="7" spellcheck="false" placeholder='{"lives": [{"name": "我的直播列表", "type": 0, "url": "https://example.com/live.m3u"}]}'></textarea></label><div id="import-result" class="notice import-receipt" aria-live="polite" hidden></div><footer class="dialog-footer"><button type="submit" class="secondary">检查导入内容</button><button type="button" class="primary" data-action="apply-import" id="apply-import" disabled>确认导入</button></footer></form></dialog>
-  <dialog id="rule-dialog"><form id="rule-form"><header class="dialog-heading"><div><span class="eyebrow">AD RULE / PREVIEW ONLY</span><h2>创建源专属规则</h2></div><button type="button" data-close class="icon-button" aria-label="关闭">×</button></header><input name="source_id" type="hidden"><p id="rule-source-name" class="notice"></p><label>规则名称<input name="name" required maxlength="100" placeholder="例如：已确认的广告目录"></label><label>广告分片地址特征（每行一条）<textarea name="patterns" rows="4" required placeholder="/confirmed-ad-folder/"></textarea></label><p class="muted">按完整分片地址做大小写敏感的包含匹配。只填写你已确认的特征；不根据分片时长或不连续标记推断广告。</p><label>最大允许删除时长占比（%）<input name="ratio" type="number" min="1" max="50" value="20" required></label><footer class="dialog-footer"><button type="button" class="secondary" data-close>取消</button><button type="submit" class="primary">保存预览规则</button></footer></form></dialog>
-  <dialog id="preview-dialog" class="wide-dialog"><form id="preview-form"><header class="dialog-heading"><div><span class="eyebrow">MANIFEST INSPECTOR</span><h2>查看规则命中</h2></div><button type="button" data-close class="icon-button" aria-label="关闭">×</button></header><input name="rule_id" type="hidden"><p id="preview-rule-name" class="muted"></p><label>清单的原始地址（用于补全相对路径）<input name="base_url" type="url" required placeholder="https://example.com/video/index.m3u8"></label><label>M3U8 原文<textarea name="manifest" rows="9" required spellcheck="false" placeholder="#EXTM3U"></textarea></label><button class="primary" type="submit">分析分片</button><div id="preview-result" hidden></div></form></dialog>
-  <dialog id="ad-scan-dialog" aria-labelledby="ad-scan-title">
-    <form id="ad-scan-form">
-      <header class="dialog-heading"><div><span class="eyebrow">MANIFEST SPOT CHECK</span><h2 id="ad-scan-title">广告抽查</h2></div><button type="button" data-close class="icon-button" aria-label="关闭">×</button></header>
-      <p id="ad-scan-source" class="muted"></p>
-      <label><span id="ad-scan-url-label">点播 M3U8 地址</span><input name="playlist_url" type="url" maxlength="2048" placeholder="https://example.com/video/index.m3u8" aria-describedby="ad-scan-help"></label>
-      <p id="ad-scan-help" class="muted"></p>
-      <footer class="dialog-footer"><span class="muted">只读取清单，不下载视频分片。</span><button class="primary" type="submit">开始抽查</button></footer>
-      <div id="ad-scan-result" class="scan-result" role="status" aria-live="polite"></div>
-    </form>
-  </dialog>
   <div id="toast" class="toast" role="status" hidden></div>
 </body>
 </html>

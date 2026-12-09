@@ -18,6 +18,7 @@ def test_upgrade_removes_catalog_only_and_is_repeatable(tmp_path, source_body):
     with store.connect() as connection:
         connection.execute('INSERT INTO sources(id,key,body) VALUES (1,?,?)', (ordinary['key'], json.dumps(ordinary)))
         connection.execute('INSERT INTO sources(id,key,body) VALUES (2,?,?)', ('custom_home', json.dumps({**source_body, 'key': 'custom_home', 'kind': 'douban'})))
+        connection.execute("CREATE TABLE rules (id INTEGER PRIMARY KEY, source_id INTEGER NOT NULL REFERENCES sources(id) ON DELETE CASCADE, body TEXT NOT NULL)")
         connection.execute("INSERT INTO rules VALUES (1,1,'{}')")
         connection.execute("INSERT INTO rules VALUES (2,2,'{}')")
         connection.execute("INSERT INTO settings VALUES ('douban','{}')")

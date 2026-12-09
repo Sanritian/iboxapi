@@ -1,7 +1,9 @@
+import plistlib
 from io import BytesIO
 from zipfile import ZipFile
 
 from app.software import APK_TYPE
+from app.software import safe_package_filename
 from tests.conftest import PASSWORD
 
 
@@ -54,6 +56,74 @@ def test_public_page_uses_media_subscription_title_and_hides_live_count(admin, s
     assert '<div class="feed-publication-count"><span>软件数</span><strong>0</strong></div>' in response.text
 
 
+def test_public_software_cards_use_local_icons_and_initials(admin, source_body):
+    feed = publish(admin, source_body)
+    for name, url in (
+        ("电视播放器", "https://www.videolan.org/vlc/download-android.html"),
+        ("Just Player", "https://example.com/just"),
+        ("自定义软件", "https://example.com/custom"),
+    ):
+        assert admin.post("/api/software", json={"name": name, "url": url}).is_success
+
+    admin.cookies.clear()
+    page = admin.get(feed, headers=BROWSER).text
+    assert page.count('<article data-kind="link">') == 3
+    for icon in ("vlc", "just"):
+        path = f"/static/software-icons/{icon}.png"
+        assert f'src="{path}"' in page
+        assert admin.get(path).headers["content-type"] == "image/png"
+    assert '<div class="software-icon" aria-hidden="true"><span>自</span></div>' in page
+
+
+def test_apk_icon_is_extracted_served_and_removed_with_apk(admin, source_body, monkeypatch):
+    feed = publish(admin, source_body)
+    icon_data = b"\x89PNG\r\n\x1a\nexample-icon"
+    monkeypatch.setattr("app.software.extract_apk_icon", lambda path: icon_data)
+    app_id, _ = upload(admin)
+    icon_path = f"{feed}/software/{app_id}.icon"
+    admin_icon = f"/api/software/{app_id}/icon"
+    assert admin.get("/api/software").json()["items"][0]["icon_url"] == admin_icon
+    assert admin.get(admin_icon).content == icon_data
+    response = admin.get(icon_path)
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("image/png")
+    assert response.content == icon_data
+    page = admin.get(feed, headers=BROWSER).text
+    assert f'src="{icon_path}"' in page
+
+    admin.cookies.clear()
+    assert admin.get(admin_icon).status_code == 401
+    assert admin.get(icon_path).content == icon_data
+    assert admin.post("/auth/login", json={"password": PASSWORD}).is_success
+    assert admin.delete(f"/api/software/{app_id}").is_success
+    assert admin.get(icon_path).status_code == 404
+
+
+def test_apk_icon_extraction_reads_declared_raster_resource(tmp_path, monkeypatch):
+    from app.software import extract_apk_icon
+
+    icon_data = b"\x89PNG\r\n\x1a\nexample-icon"
+
+    class ParsedAPK:
+        def __init__(self, data, raw):
+            assert raw is True
+            with ZipFile(BytesIO(data)) as archive:
+                assert archive.namelist() == ["AndroidManifest.xml", "resources.arsc"]
+
+        def get_app_icon(self, max_dpi):
+            assert max_dpi == 640
+            return "res/mipmap-xxxhdpi/ic_launcher.png"
+
+    monkeypatch.setattr("androguard.core.apk.APK", ParsedAPK)
+    path = tmp_path / "app.apk"
+    with ZipFile(path, "w") as archive:
+        archive.writestr("AndroidManifest.xml", b"manifest")
+        archive.writestr("resources.arsc", b"resources")
+        archive.writestr("res/mipmap-xxxhdpi/ic_launcher.png", icon_data)
+
+    assert extract_apk_icon(path) == icon_data
+
+
 def test_software_download_visibility_and_permissions(admin, source_body):
     private = publish(admin, source_body)
     assert admin.get("/api/overview").json()["software_total"] == 0
@@ -102,7 +172,7 @@ def test_edit_software_keeps_apk_and_updates_public_page(admin, source_body):
     admin.cookies.clear()
     assert admin.put(apk, json=details).status_code == 401
     page = admin.get(feed, headers=BROWSER).text
-    assert '<article data-kind="apk">' in page
+    assert '<article data-kind="apk" data-platform="android">' in page
     assert '<article data-kind="link">' in page
     assert '<h3>新名称</h3>' in page
     assert '&lt;b&gt;更新说明&lt;/b&gt;' in page
@@ -110,6 +180,125 @@ def test_edit_software_keeps_apk_and_updates_public_page(admin, source_body):
     assert 'https://example.com/old' not in page
     assert '<div class="feed-publication-count"><span>软件数</span><strong>2</strong></div>' in page
     assert admin.get(f"{feed}/software/{apk_id}.apk").content == data
+
+
+def test_software_card_groups_uploaded_and_external_link_variants(admin, source_body):
+    feed = publish(admin, source_body)
+    apk_id, _ = upload(admin)
+    assert admin.put(f"/api/software/{apk_id}", json={
+        "name": "Test", "description": "播放器", "variant": "32 位版",
+    }).is_success
+    external = admin.post("/api/software", json={
+        "name": "Test", "description": "播放器", "variant": "海信专版",
+        "url": "https://downloads.example.com/hisense.apk", "platform": "android",
+    })
+    assert external.status_code == 201, external.text
+
+    page = admin.get(feed, headers=BROWSER).text
+    assert page.count('<article data-kind=') == 1
+    assert 'aria-label="Test 版本"' in page
+    assert '32 位版 · Android' in page
+    assert '海信专版 · Android' in page
+    assert 'data-href="https://downloads.example.com/hisense.apk"' in page
+    assert 'data-target="true"' in page
+    assert f'data-platforms="android"' in page
+
+
+def test_platform_packages_use_correct_download_and_icon(admin, source_body):
+    from PIL import Image
+
+    feed = publish(admin, source_body)
+    png = BytesIO()
+    Image.new("RGBA", (32, 32), "teal").save(png, "PNG")
+    ipa = BytesIO()
+    with ZipFile(ipa, "w") as archive:
+        archive.writestr("Payload/Demo.app/Info.plist", plistlib.dumps({"CFBundleIconFiles": ["DemoIcon"]}))
+        archive.writestr("Payload/Demo.app/DemoIcon@2x.png", png.getvalue())
+
+    def add_package(extension, payload):
+        response = admin.post("/api/software/package", params={"name": extension, "filename": f"Demo.{extension}"},
+                              content=payload, headers={"Content-Type": "application/octet-stream"})
+        assert response.status_code == 201, response.text
+        return response.json()["id"]
+
+    dmg = b"koly" + bytes(508)
+    mac_id = add_package("dmg", dmg)
+    ios_id = add_package("ipa", ipa.getvalue())
+    add_package("AppImage", b"\x7fELF\x02\x01\x01\0AI\x02" + bytes(100))
+    add_package("msi", bytes.fromhex("D0CF11E0A1B11AE1") + bytes(100))
+    link = admin.post("/api/software", json={"name": "Mac link", "url": "https://example.com/mac", "platform": "macos"})
+    assert link.is_success
+    page = admin.get(feed, headers=BROWSER).text
+    assert '<button type="button" data-kind="link"' not in page
+    assert 'href="https://example.com/mac" target="_blank" rel="noreferrer">下载</a>' in page
+    assert f'href="{feed}/software/{mac_id}.dmg" rel="noreferrer">下载' in page
+    for extension, platform in (("dmg", "macos"), ("ipa", "ios"), ("msi", "windows"), ("appimage", "linux"), ("link", "macos")):
+        assert f'data-kind="{extension}" data-platform="{platform}"' in page
+
+    download = admin.get(f"{feed}/software/{mac_id}.dmg")
+    assert download.content == dmg and 'filename="Demo.dmg"' in download.headers["content-disposition"]
+    assert admin.get(f"{feed}/software/{mac_id}.apk").status_code == 404
+    assert admin.get(f"/software/{mac_id}.dmg").status_code == 404
+    assert admin.get(f"{feed}/software/{mac_id}.icon").status_code == 404
+    assert f'{feed}/software/{mac_id}.icon' not in page
+    assert f'{feed}/software/{ios_id}.icon' in page
+    items = {item["id"]: item for item in admin.get("/api/software").json()["items"]}
+    assert items[mac_id]["icon_url"] is None
+    icon = admin.get(f"{feed}/software/{ios_id}.icon")
+    assert icon.status_code == 200 and icon.headers["content-type"] == "image/png"
+    assert admin.post("/api/publication/short-address", json={"enabled": True}).is_success
+    assert admin.get(f"/software/{mac_id}.dmg").content == dmg
+
+
+def test_package_filename_sanitizes_paths_and_preserves_unicode():
+    assert safe_package_filename("C:\\Users\\Public\\播放器 1.2.apk", "apk") == "播放器 1.2.apk"
+    assert safe_package_filename("../Demo.dmg", "dmg") == "Demo.dmg"
+    assert safe_package_filename("\n\x00", "ipa") == "software.ipa"
+
+
+def test_custom_icon_for_link_and_package(admin, source_body, monkeypatch):
+    from PIL import Image
+
+    feed = publish(admin, source_body)
+    auto_icon = b"\x89PNG\r\n\x1a\nexample-icon"
+    monkeypatch.setattr("app.software.extract_apk_icon", lambda path: auto_icon)
+    package_id, _ = upload(admin)
+    link_id = admin.post("/api/software", json={"name": "Demo", "url": "https://example.com/"}).json()["id"]
+    headers = {"Content-Type": "application/octet-stream"}
+    for app_id in (link_id, package_id):
+        icon_api = f"/api/software/{app_id}/icon"
+        icon_path = f"{feed}/software/{app_id}.icon"
+        for color in ("teal", "purple"):
+            image = BytesIO()
+            Image.new("RGB", (512, 256), color).save(image, "JPEG")
+            assert admin.put(icon_api, content=image.getvalue(), headers=headers).is_success
+            response = admin.get(icon_path)
+            assert response.status_code == 200 and response.headers["content-type"] == "image/png"
+            with Image.open(BytesIO(response.content)) as result:
+                assert result.size == (256, 128)
+                assert result.getpixel((0, 0)) == Image.open(BytesIO(image.getvalue())).convert("RGBA").getpixel((0, 0))
+            assert admin.get(icon_api).content == response.content
+            assert f'src="{icon_path}"' in admin.get(feed, headers=BROWSER).text
+        assert admin.put(icon_api, content=b"<svg/>", headers=headers).status_code == 422
+        assert admin.put(icon_api, content=bytes(2 * 1048576 + 1), headers=headers).status_code == 413
+        assert admin.get(icon_path).content == response.content
+        assert admin.delete(icon_api).is_success
+        restored = admin.get(icon_path)
+        if app_id == package_id:
+            assert restored.content == auto_icon
+        else:
+            assert restored.status_code == 404
+            assert f'src="{icon_path}"' not in admin.get(feed, headers=BROWSER).text
+    admin.cookies.clear()
+    assert admin.put(f"/api/software/{link_id}/icon", content=b"", headers=headers).status_code == 401
+    assert admin.delete(f"/api/software/{link_id}/icon").status_code == 401
+
+
+def test_rejects_unsupported_or_mismatched_packages(admin):
+    for filename in ("app.html", "app.dmg", "app.ipa"):
+        response = admin.post("/api/software/package", params={"name": "Demo", "filename": filename},
+                              content=b"not an installer", headers={"Content-Type": "application/octet-stream"})
+        assert response.status_code == 422
 
 
 def test_no_tv_connection_or_install_routes(admin):

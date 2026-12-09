@@ -33,6 +33,7 @@ def test_migration_removes_automation_without_losing_sources(tmp_path, source_bo
             connection.execute(f'ALTER TABLE sources ADD COLUMN {name} {definition}')
         connection.execute('INSERT INTO sources(id,key,body,quarantine,failures) VALUES (1,?,?,?,?)', (source_body['key'], json.dumps(source_body), 'health', 3))
         connection.execute('INSERT INTO sources(id,key,body,quarantine) VALUES (2,?,?,?)', (disabled['key'], json.dumps(disabled), 'adult'))
+        connection.execute("CREATE TABLE rules (id INTEGER PRIMARY KEY, source_id INTEGER NOT NULL REFERENCES sources(id) ON DELETE CASCADE, body TEXT NOT NULL)")
         connection.execute("INSERT INTO rules(id,source_id,body) VALUES (1,1,'{}')")
         connection.execute('INSERT INTO publications(id,body) VALUES (1,?)', (json.dumps(publication),))
         connection.execute("UPDATE settings SET value='1' WHERE key='active_publication'")

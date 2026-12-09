@@ -107,7 +107,6 @@ def test_single_feed_round_trip_edit_and_rollback(admin):
     edited = admin.get(path).json()
     assert edited["sites"][0] == {**config["sites"][0], "name": "已编辑", "searchable": 0}
     assert {**edited, "sites": config["sites"]} == config
-
     backup = admin.get("/api/export").json()
     assert admin.delete(f"/api/sources/{source_id}").status_code == 200
     assert admin.post("/api/import", json={"config": backup, "apply": True}).status_code == 200

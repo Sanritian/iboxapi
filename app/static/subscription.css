@@ -91,26 +91,52 @@
 .feed-library h2 { margin-bottom:6px; font-size:clamp(22px, 2.4vw, 30px); }
 .feed-library > p { color:var(--muted); font-size:14px; margin-bottom:20px; }
 .library-filters {
-  display:grid;
-  grid-template-columns:minmax(0, 2fr) minmax(0, 1fr) auto;
-  align-items:end;
-  gap:12px;
-  margin-bottom:12px;
-}
-.library-filters output { align-self:end; padding:10px 0; color:var(--muted); font:13px ui-monospace,monospace; }
-.software-list article {
-  display:grid;
-  grid-template-columns:minmax(0, 1fr) auto;
+  display:flex;
+  flex-wrap:wrap;
   align-items:center;
-  gap:16px;
-  padding:16px clamp(16px, 3vw, 26px);
+  gap:12px;
+  padding-block:12px;
+  margin-bottom:16px;
+  border-block:1px solid var(--line);
+}
+.library-kinds { display:inline-flex; flex-wrap:wrap; max-width:100%; gap:4px; padding:4px; border:1px solid var(--line); border-radius:20px; background:var(--paper); }
+.library-kinds button { border:0; border-radius:999px; background:transparent; color:var(--muted); min-height:34px; padding:4px 14px; font-weight:650; }
+.library-kinds button:hover { color:var(--accent); }
+.library-kinds button[aria-pressed="true"] { background:var(--accent); color:var(--white); }
+.library-search { position:relative; flex:1 1 190px; max-width:320px; margin-inline-start:auto; }
+.library-search svg { position:absolute; left:12px; top:50%; width:18px; height:18px; transform:translateY(-50%); color:var(--muted); pointer-events:none; }
+.library-search input { width:100%; min-width:0; border-radius:999px; padding-inline-start:36px; background:var(--paper); }
+.library-filters output { color:var(--muted); font:12px ui-monospace,monospace; white-space:nowrap; }
+.software-list {
+  display:grid;
+  grid-template-columns:repeat(auto-fill, minmax(min(100%, 260px), 1fr));
+  gap:clamp(12px, 2vw, 24px);
+}
+.software-list article {
+  display:flex;
+  flex-direction:column;
+  gap:18px;
+  min-width:0;
+  padding:clamp(16px, 2vw, 24px);
+  border:1px solid var(--line);
+  border-radius:var(--radius);
+  background:var(--paper);
   overflow-wrap:anywhere;
 }
-.software-list article:not([hidden]) ~ article:not([hidden]) { border-top:1px solid var(--line); }
-.software-info h3 { margin:0; }
-.software-info p { margin:3px 0 0; color:var(--muted); font-size:12px; }
-.software-kind { display:block; margin-bottom:4px; }
-.software-list .secondary { width:fit-content; min-height:34px; padding:6px 10px; font-size:12px; }
+.software-list article:focus-within { border-color:var(--accent); }
+.software-card-top { display:flex; align-items:flex-start; justify-content:space-between; gap:12px; }
+.software-icon { position:relative; display:grid; place-items:center; flex:none; width:64px; height:64px; border-radius:16px; overflow:hidden; background:var(--accent-soft); color:var(--accent); font-size:28px; font-weight:650; }
+.software-icon img { position:absolute; inset:0; display:block; object-fit:contain; background:var(--accent-soft); }
+.software-kind { padding:4px 8px; border:1px solid var(--line); border-radius:20px; }
+.software-info { text-align:center; }
+.software-info h3 { margin:0; font-size:18px; }
+.software-info p { margin:6px 0 0; color:var(--muted); font-size:13px; }
+.software-version-select { width:100%; margin:14px 0 0; text-align:left; }
+.software-version-select > span { display:block; margin-bottom:6px; color:var(--muted); font-size:11px; }
+.software-version-select select { width:100%; min-height:40px; border-color:var(--line); background:var(--white); }
+.software-version-single { display:inline-block; margin-top:10px; color:var(--muted); font-size:12px; }
+.software-list .secondary { align-self:center; margin-top:auto; text-align:center; }
+.software-list .library-empty { grid-column:1 / -1; }
 .library-empty { margin:0; padding:18px clamp(16px, 3vw, 26px); color:var(--muted); font-size:13px; }
 @media (max-width:680px) {
   .feed-overview { display:flex; flex-direction:column; align-items:stretch; gap:22px; }
@@ -118,9 +144,9 @@
   .feed-publication { margin:0; }
 }
 @media (max-width:420px) {
-  .library-filters { grid-template-columns:1fr 1fr; }
-  .library-filters label:first-child { grid-column:1 / -1; }
-  .feed-copy-row, .software-list article { display:grid; grid-template-columns:1fr; }
+  .library-search { order:1; flex-basis:100%; max-width:none; }
+  .library-filters output { margin-inline-start:auto; }
+  .feed-copy-row { display:grid; grid-template-columns:1fr; }
   .feed-copy-row input { width:100%; }
   .feed-topbar nav { gap:4px; }
   .feed-topbar nav > a { font-size:12px; }
