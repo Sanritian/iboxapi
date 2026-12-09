@@ -197,11 +197,34 @@ def test_software_card_groups_uploaded_and_external_link_variants(admin, source_
     page = admin.get(feed, headers=BROWSER).text
     assert page.count('<article data-kind=') == 1
     assert 'aria-label="Test 版本"' in page
-    assert '32 位版 · Android' in page
-    assert '海信专版 · Android' in page
+    assert '>32 位版</option>' in page
+    assert '>海信专版</option>' in page
+    assert '32 位版 · Android' not in page
+    assert '海信专版 · Android' not in page
+    assert page.index('class="software-icon"') < page.index('class="software-card-meta"') < page.index('class="software-kind"') < page.index('class="software-version"')
     assert 'data-href="https://downloads.example.com/hisense.apk"' in page
     assert 'data-target="true"' in page
     assert f'data-platforms="android"' in page
+
+
+def test_same_software_on_different_platforms_has_separate_cards(admin, source_body):
+    feed = publish(admin, source_body)
+    android = admin.post("/api/software", json={
+        "name": "Cross-platform app", "variant": "Android edition",
+        "url": "https://downloads.example.com/app-android", "platform": "android",
+    })
+    windows = admin.post("/api/software", json={
+        "name": "Cross-platform app", "variant": "Windows edition",
+        "url": "https://downloads.example.com/app-windows", "platform": "windows",
+    })
+    assert android.status_code == windows.status_code == 201
+
+    page = admin.get(feed, headers=BROWSER).text
+    cards = [card for card in page.split('<article data-kind=') if 'Cross-platform app' in card]
+    assert len(cards) == 2
+    assert any('data-platform="android"' in card and 'Android edition' in card for card in cards)
+    assert any('data-platform="windows"' in card and 'Windows edition' in card for card in cards)
+    assert admin.get("/api/overview").json()["software_total"] == 2
 
 
 def test_platform_packages_use_correct_download_and_icon(admin, source_body):

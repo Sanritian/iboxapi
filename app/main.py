@@ -21,7 +21,7 @@ from app.models import AccountInput, BatchDeleteInput, BatchInput, ImportInput, 
 from app.network import detection_error
 from app.storage import Store
 from app.subscriptions import monitor_links, read_subscription
-from app.software import register_software, subscription_page
+from app.software import list_software, register_software, subscription_page
 from app.tvbox import config_parts, edit_source_record, import_live_source, import_source, live_identity, published_site, relative_references, site_plugin_package, split_live_sources
 
 
@@ -210,9 +210,10 @@ def create_app(data_dir: str | None = None, admin_password: str | None = None):
             enabled = connection.execute("SELECT COUNT(*) FROM sources WHERE json_extract(body, '$.enabled')=1").fetchone()[0]
             live_total, live_enabled = connection.execute("SELECT COUNT(*), COALESCE(SUM(enabled), 0) FROM live_sources").fetchone()
             link_total = connection.execute("SELECT COUNT(*) FROM subscription_links").fetchone()[0]
-            software_total = connection.execute("SELECT COUNT(DISTINCT name) FROM tv_apps").fetchone()[0]
             groups = [row[0] for row in connection.execute("SELECT DISTINCT json_extract(body, '$.group') FROM sources ORDER BY 1")]
             events = [dict(row) for row in connection.execute("SELECT * FROM events ORDER BY id DESC LIMIT 15")]
+        software_items = list_software(store(request), directory / "apk")
+        software_total = len({(item["name"], item["platform"]) for item in software_items})
         return {"total": total, "enabled": enabled, "live_total": live_total, "live_enabled": live_enabled,
                 "link_total": link_total, "software_total": software_total, "groups": groups, "events": events}
 

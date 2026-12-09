@@ -650,7 +650,7 @@ const softwarePlatforms = { android: 'Android', ios: 'iOS', macos: 'macOS', wind
 async function loadSoftware() {
   const result = await api('/api/software');
   softwareItems = result.items;
-  element('nav-software-count').textContent = new Set(softwareItems.map((item) => item.name)).size;
+  element('nav-software-count').textContent = new Set(softwareItems.map((item) => `${item.name}\u001f${item.platform}`)).size;
   element('software-empty').hidden = softwareItems.length > 0;
   const rows = element('software-rows');
   rows.innerHTML = softwareItems.map((item) => {

@@ -110,7 +110,7 @@ def list_software(database, apk_directory):
 def group_software(items):
     groups = {}
     for item in items:
-        groups.setdefault(item["name"], []).append(item)
+        groups.setdefault((item["name"], item["platform"]), []).append(item)
     return list(groups.values())
 
 
@@ -190,8 +190,6 @@ def subscription_page(database, version, config, feed_path, apk_directory):
         for entry in variants:
             platform_label = PLATFORMS.get(entry["item"]["platform"], "外部下载")
             option_label = entry["variant"] or platform_label
-            if len(group) > 1:
-                option_label = f"{option_label} · {platform_label}"
             option_html.append(
                 f'<option value="{entry["item"]["id"]}" data-platform="{escape(entry["item"]["platform"])}" '
                 f'data-platform-label="{escape(platform_label)}" data-kind="{escape(entry["kind"])}" '
@@ -204,15 +202,15 @@ def subscription_page(database, version, config, feed_path, apk_directory):
         kind_label = PLATFORMS.get(first_variant["item"]["platform"], "外部下载")
         description = next((entry["item"]["description"] for entry in variants if entry["item"]["description"]), "")
         description_html = f'<p>{escape(description)}</p>' if description else ""
-        selector = (f'<label class="software-version-select"><span>选择版本</span><select class="software-version" aria-label="{escape(name)} 版本">{options}</select></label>'
+        selector = (f'<select class="software-version" aria-label="{escape(name)} 版本">{options}</select>'
                     if len(variants) > 1 else f'<span class="software-version-single">{escape(first_variant["variant"])}</span>' if first_variant["variant"] else "")
         link_target = ' target="_blank"' if first_variant["target"] else ''
         platform_attr = f' data-platform="{escape(first_variant["item"]["platform"])}"' if first_variant["item"]["platform"] else ''
         platforms_attr = f' data-platforms="{escape(",".join(platforms))}"'
         cards.append(f'<article data-kind="{escape(first_variant["kind"])}"{platform_attr}{platforms_attr}><div class="software-card-top">'
                      f'<div class="software-icon" aria-hidden="true"><span>{escape(initial)}</span>{image}</div>'
-                     f'<span class="software-kind">{kind_label}</span></div><div class="software-info">'
-                     f'<h3>{escape(name)}</h3>{description_html}{selector}</div>'
+                     f'<div class="software-card-meta"><span class="software-kind">{kind_label}</span>{selector}</div></div><div class="software-info">'
+                     f'<h3>{escape(name)}</h3>{description_html}</div>'
                      f'<a class="secondary software-download" href="{escape(first_variant["link"])}"{link_target} rel="noreferrer">{first_variant["label"]}</a></article>')
     template = Path(__file__).with_name("subscription.html").read_text(encoding="utf-8")
     template = (template.replace("__VERSION__", str(version["id"]))
