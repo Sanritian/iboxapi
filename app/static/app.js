@@ -8,11 +8,40 @@ let linkLoadId = 0;
 let renderedLinkRows = '';
 let importLinkLoadId = 0;
 const element = (id) => document.getElementById(id);
+const mobileNavigation = matchMedia('(max-width: 760px)');
+
+function setSidebarOpen(open, restoreFocus = false) {
+  const expanded = mobileNavigation.matches && open;
+  const toggle = element('sidebar-toggle');
+  element('workspace').classList.toggle('sidebar-open', expanded);
+  toggle.setAttribute('aria-expanded', String(expanded));
+  toggle.setAttribute('aria-label', expanded ? '关闭导航' : '打开导航');
+  element('sidebar-backdrop').hidden = !expanded;
+  element('admin-sidebar').inert = mobileNavigation.matches && !expanded;
+  element('admin-page').inert = expanded;
+  if (restoreFocus && mobileNavigation.matches) toggle.focus();
+}
+
+setSidebarOpen(false);
+mobileNavigation.addEventListener('change', () => setSidebarOpen(false));
+element('sidebar-toggle').addEventListener('click', () => {
+  const open = element('sidebar-toggle').getAttribute('aria-expanded') === 'false';
+  setSidebarOpen(open);
+  if (open) element('admin-sidebar').querySelector('.nav-item.active')?.focus();
+});
+element('sidebar-backdrop').addEventListener('click', () => setSidebarOpen(false, true));
+document.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape' && element('workspace').classList.contains('sidebar-open')) {
+    event.preventDefault();
+    setSidebarOpen(false, true);
+  }
+});
 const escapeHtml = (value) => String(value ?? '').replace(/[&<>"']/g, (character) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[character]));
 const labels = { sources: ['影视源库', 'SOURCE LIBRARY', '你的影视源，一处管理。', '整理、检测、发布。让电视端只需要一个配置地址。'], rules: ['广告规则', 'AD RULE WORKSPACE', '先看清命中，再决定过滤。', '每条规则绑定一个源，保留可解释、可回退的处理边界。'], publication: ['配置发布', 'CONFIGURATION RELEASES', '让配置更新，有迹可循。', '草稿与发布分离。维护源库时，不打扰正在看电视的人。'], events: ['操作记录', 'ACTIVITY LOG', '每一次维护，都有记录。', '查看源变更、发布版本和广告规则预览记录。'] };
 labels.live = ['直播源库', 'IPTV LIBRARY', '管理 IPTV 直播源', '添加 M3U、M3U8、TXT 频道清单，或从 TVBox 订阅勾选直播源。'];
 labels.links = ['接口源库', 'SUBSCRIPTION LIBRARY', '收藏和检查订阅地址', '通过检测的地址会出现在导入选项中，失败的地址留在这里。'];
 labels.account = ['账号设置', 'ADMIN ACCESS', '管理后台登录', '维护管理员用户名和密码。'];
+labels.software = ['软件源库', 'TV SOFTWARE', '管理电视软件下载', '上传 APK 或添加下载链接，访客可以在订阅展示页下载。'];
 let toastTimer;
 let scanDialogId = 0;
 const sourceTypeSelect = element('source-form').elements.type;
@@ -39,6 +68,7 @@ function notify(message, failure = false) {
 }
 
 function showLogin() {
+  setSidebarOpen(false);
   document.querySelectorAll('dialog[open]').forEach((dialog) => dialog.close());
   element('workspace').hidden = true;
   element('login-screen').hidden = false;
@@ -77,6 +107,8 @@ async function refreshMeta() {
   state.publication = publication;
   element('nav-count').textContent = overview.total;
   element('nav-live-count').textContent = overview.live_total;
+  element('nav-link-count').textContent = overview.link_total ?? '—';
+  element('nav-software-count').textContent = overview.software_total ?? '—';
   element('source-total').textContent = overview.total;
   element('enabled-total').textContent = overview.enabled;
   element('draft-label').textContent = `${overview.enabled} 个影视源 · ${overview.live_enabled} 组直播`;
@@ -87,6 +119,8 @@ async function refreshMeta() {
   element('known-groups').innerHTML = overview.groups.map((group) => `<option value="${escapeHtml(group)}"></option>`).join('');
   element('feed-url').value = new URL(publication.path, location.origin).href;
   element('short-feed-url').value = location.origin;
+  element('show-subscription').hidden = !publication.active;
+  element('show-subscription').href = `${publication.short_enabled ? '/' : publication.path}?format=html`;
   element('short-url-label').hidden = !publication.short_enabled;
   element('copy-short-feed').hidden = !publication.short_enabled;
   element('toggle-short-feed').textContent = publication.short_enabled ? '关闭短地址' : '启用短地址';
@@ -150,6 +184,7 @@ function renderEvents() {
 }
 
 async function switchView(view) {
+  if (element('workspace').classList.contains('sidebar-open')) setSidebarOpen(false, true);
   state.view = view;
   document.querySelectorAll('.view').forEach((section) => { section.hidden = section.id !== `${view}-view`; });
   document.querySelectorAll('.nav-item').forEach((button) => button.classList.toggle('active', button.dataset.view === view));
@@ -159,7 +194,7 @@ async function switchView(view) {
   element('page-title').textContent = title;
   element('page-subtitle').textContent = subtitle;
   const action = element('heading-action');
-  action.hidden = view === 'events' || view === 'account';
+  action.hidden = view === 'events';
   action.dataset.action = view === 'publication' ? 'publish' : view === 'rules' ? 'go-sources' : 'add-source';
   action.textContent = view === 'publication' ? '↗ 发布当前配置' : view === 'rules' ? '前往源库创建规则' : '＋ 添加影视源';
   if (view === 'live') {
@@ -170,22 +205,27 @@ async function switchView(view) {
     action.dataset.action = 'add-link';
     action.textContent = '＋ 添加接口地址';
   }
+  if (view === 'software') {
+    action.dataset.action = 'add-software';
+    action.textContent = '＋ 添加软件';
+  }
+  if (view === 'account') {
+    action.dataset.action = 'edit-account';
+    action.textContent = '修改登录凭据';
+  }
   await refreshMeta();
   if (view === 'sources') await loadSources();
   if (view === 'live') await loadLiveSources();
   if (view === 'rules') await loadRules();
   if (view === 'links') await loadSubscriptionLinks();
-  if (view === 'account') {
-    const form = element('account-form');
-    form.reset();
-    form.elements.username.value = (await api('/api/account')).username;
-  }
+  if (view === 'software') await loadSoftware();
 }
 
 async function loadSubscriptionLinks() {
   const loadId = ++linkLoadId;
   const links = await api('/api/subscription-links');
   if (loadId !== linkLoadId || state.view !== 'links') return;
+  element('nav-link-count').textContent = links.length;
   const count = (status) => links.filter((link) => link.status === status).length;
   element('link-summary').textContent = `可导入 ${count('ready')} · 待检测 ${count('pending')} · 未通过 ${count('failed')}`;
   element('link-table').hidden = !links.length;
@@ -277,6 +317,19 @@ function sourceDialog(source = null) {
 }
 
 async function action(name, id) {
+  if (name === 'add-software') {
+    softwareForm.reset();
+    updateSoftwareForm();
+    element('software-dialog').showModal();
+  }
+  if (name === 'edit-account') {
+    const { username } = await api('/api/account');
+    if (state.view !== 'account') return;
+    const form = element('account-form');
+    form.reset();
+    form.elements.username.value = username;
+    element('account-dialog').showModal();
+  }
   if (name === 'add-link') {
     element('link-form').reset(); element('link-dialog').showModal();
   }
@@ -413,7 +466,7 @@ async function action(name, id) {
     element('preview-rule-name').textContent = `${rule.source_name} / ${rule.name} · 仅分析，不自动应用到播放`;
     element('preview-dialog').showModal();
   }
-  if (name === 'download-preview' && state.preview?.safe) download(state.preview.manifest, 'boxapi-preview.m3u8', 'application/vnd.apple.mpegurl');
+  if (name === 'download-preview' && state.preview?.safe) download(state.preview.manifest, 'iBoxAPI-preview.m3u8', 'application/vnd.apple.mpegurl');
 }
 
 document.addEventListener('click', async (event) => {
@@ -454,13 +507,14 @@ onSubmit('login-form', async (form) => {
   await switchView('sources');
 });
 
+element('account-dialog').addEventListener('close', () => element('account-form').reset());
 onSubmit('account-form', async (form) => {
   const { username, current_password, password, confirm_password } = form.elements;
   if (password.value !== confirm_password.value) throw new Error('两次输入的新密码不一致');
   const result = await api('/api/account', { method: 'PUT', body: JSON.stringify({ username: username.value, current_password: current_password.value, password: password.value || null }) });
   element('login-form').elements.username.value = username.value.trim();
   current_password.value = password.value = confirm_password.value = '';
-  if (!result.changed) { notify('账号设置未变更'); return; }
+  if (!result.changed) { element('account-dialog').close(); notify('账号设置未变更'); return; }
   showLogin();
   notify('账号设置已保存，请重新登录');
   element('login-form').elements.password.focus();
@@ -565,7 +619,7 @@ onSubmit('import-form', async () => {
     result.unbound_csp_plugins ? `<p class="danger">${result.unbound_csp_plugins} 个插件源没有独立插件包，仍依赖发布配置的全局插件包。</p>` : '',
   ].join('');
   element('import-result').hidden = false;
-  element('import-result').innerHTML = `<strong>${result.format === 'tvbox' ? 'TVBox 单仓' : 'BoxAPI 备份'} · 影视源 ${result.created} 个新增、${result.updated} 个覆盖</strong>${state.view === 'live' ? livePicker + vodPicker : vodPicker + livePicker}${!result.live_items.length && state.view === 'live' ? '<p class="muted">未找到可导入的直播源。</p>' : ''}${globals}${pluginNote}${result.relative_paths ? '<p class="danger">检测到相对路径。迁移到新地址前，请确认插件或资源路径仍可访问。</p>' : ''}<p class="muted">${escapeHtml(result.note)}</p>${errors.length ? `<details><summary>${errors.length} 个无效条目，不会导入</summary>${errors.slice(0, 30).map((error) => `<p class="danger">${error.label}第 ${error.index} 项：${escapeHtml(error.message)}</p>`).join('')}${errors.length > 30 ? '<p>仅显示前 30 项。</p>' : ''}</details>` : ''}`;
+  element('import-result').innerHTML = `<strong>${result.format === 'tvbox' ? 'TVBox 单仓' : 'iBoxAPI 备份'} · 影视源 ${result.created} 个新增、${result.updated} 个覆盖</strong>${state.view === 'live' ? livePicker + vodPicker : vodPicker + livePicker}${!result.live_items.length && state.view === 'live' ? '<p class="muted">未找到可导入的直播源。</p>' : ''}${globals}${pluginNote}${result.relative_paths ? '<p class="danger">检测到相对路径。迁移到新地址前，请确认插件或资源路径仍可访问。</p>' : ''}<p class="muted">${escapeHtml(result.note)}</p>${errors.length ? `<details><summary>${errors.length} 个无效条目，不会导入</summary>${errors.slice(0, 30).map((error) => `<p class="danger">${error.label}第 ${error.index} 项：${escapeHtml(error.message)}</p>`).join('')}${errors.length > 30 ? '<p>仅显示前 30 项。</p>' : ''}</details>` : ''}`;
   element('import-globals')?.addEventListener('change', updateImportSelection);
   function setAllLive(checked) {
     importLiveSelected.clear();
@@ -670,6 +724,98 @@ element('import-file').addEventListener('change', async (event) => {
     element('import-json').value = text;
   } catch { notify('读取文件失败，请重新选择', true); }
 });
+const softwareForm = element('software-form');
+const softwareEditDialog = element('software-edit-dialog');
+const softwareEditForm = element('software-edit-form');
+let softwareItems = [];
+const softwarePresets = {
+  vlc: ['VLC for Android', '支持 Android TV 的通用播放器。', 'https://www.videolan.org/vlc/download-android.html'],
+  just: ['Just (Video) Player', '支持 Android TV 的视频播放器。', 'https://github.com/moneytoo/Player/releases'],
+};
+function updateSoftwareForm() {
+  const upload = softwareForm.elements.kind.value === 'apk';
+  element('software-url-label').hidden = upload;
+  element('software-apk-label').hidden = !upload;
+  softwareForm.elements.url.required = !upload;
+  softwareForm.elements.apk.required = upload;
+}
+async function loadSoftware() {
+  const result = await api('/api/software');
+  softwareItems = result.items;
+  element('nav-software-count').textContent = softwareItems.length;
+  element('software-empty').hidden = softwareItems.length > 0;
+  element('software-rows').innerHTML = softwareItems.map((item) => `<tr><td><strong>${escapeHtml(item.name)}</strong><p>${escapeHtml(item.description)}</p></td><td>${item.size ? `APK · ${(item.size / 1048576).toFixed(1)} MiB` : '下载链接'}</td><td><div class="row-actions"><button class="text-button" data-software-edit="${item.id}">编辑</button><button class="text-button danger" data-software-delete="${item.id}" data-name="${escapeHtml(item.name)}">删除</button></div></td></tr>`).join('');
+}
+async function softwareAction(button, operation) {
+  button.disabled = true;
+  try { await operation(); }
+  catch (error) { notify(error.message, true); }
+  finally { button.disabled = false; }
+}
+softwareForm.elements.kind.addEventListener('change', updateSoftwareForm);
+element('software-presets').addEventListener('change', (event) => {
+  const preset = softwarePresets[event.target.value];
+  if (!preset) return;
+  [softwareForm.elements.name.value, softwareForm.elements.description.value, softwareForm.elements.url.value] = preset;
+  softwareForm.elements.kind.value = 'link';
+  updateSoftwareForm();
+});
+softwareForm.addEventListener('submit', (event) => {
+  event.preventDefault();
+  return softwareAction(event.submitter, async () => {
+    const { name, description, url, kind, apk } = softwareForm.elements;
+    if (kind.value === 'apk') {
+      const file = apk.files[0];
+      if (!file || file.size > 128 * 1048576) throw new Error('请选择不超过 128 MiB 的 APK');
+      const query = new URLSearchParams({ name: name.value, description: description.value });
+      await api(`/api/software/apk?${query}`, { method: 'POST', body: file, headers: { 'Content-Type': 'application/vnd.android.package-archive' } });
+    } else await post('/api/software', { name: name.value, description: description.value, url: url.value });
+    softwareForm.reset();
+    updateSoftwareForm();
+    await loadSoftware();
+    element('software-dialog').close();
+    notify('已添加到软件源库');
+  });
+});
+softwareEditForm.addEventListener('submit', (event) => {
+  event.preventDefault();
+  return softwareAction(event.submitter, async () => {
+    const { app_id, name, description, url } = softwareEditForm.elements;
+    const body = { name: name.value, description: description.value };
+    if (!url.disabled) body.url = url.value;
+    await api(`/api/software/${app_id.value}`, { method: 'PUT', body: JSON.stringify(body) });
+    softwareEditDialog.close();
+    await loadSoftware();
+    notify('软件资料已更新');
+  });
+});
+element('software-rows').addEventListener('click', (event) => {
+  const button = event.target.closest('button');
+  if (!button) return;
+  if (button.dataset.softwareEdit) {
+    const item = softwareItems.find((entry) => entry.id === Number(button.dataset.softwareEdit));
+    if (!item) return;
+    const { app_id, name, description, url } = softwareEditForm.elements;
+    app_id.value = item.id;
+    name.value = item.name;
+    description.value = item.description;
+    url.value = item.url;
+    url.disabled = Boolean(item.size);
+    url.required = !item.size;
+    element('software-edit-url').hidden = Boolean(item.size);
+    element('software-edit-apk').hidden = !item.size;
+    softwareEditDialog.showModal();
+    return;
+  }
+  if (button.dataset.softwareDelete && confirm(`从下载页移除「${button.dataset.name}」？不会卸载电视上的应用。`)) {
+    return softwareAction(button, async () => {
+      await api(`/api/software/${button.dataset.softwareDelete}`, { method: 'DELETE' });
+      await loadSoftware();
+      notify('软件已从库中移除');
+    });
+  }
+});
+
 element('feed-url').addEventListener('click', (event) => { event.target.type = 'text'; event.target.select(); });
 element('feed-url').addEventListener('blur', (event) => { event.target.type = 'password'; });
 element('preview-form').addEventListener('input', () => { state.preview = null; element('preview-result').hidden = true; });

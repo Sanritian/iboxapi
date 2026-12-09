@@ -59,7 +59,7 @@ def test_fetch_uses_application_identity_and_explains_forbidden(monkeypatch, sta
             await self.connector.close()
 
         def get(self, url, **kwargs):
-            assert kwargs["headers"]["User-Agent"] == "BoxAPI/0.1 (Source health check)"
+            assert kwargs["headers"]["User-Agent"] == "iBoxAPI/0.1 (Source health check)"
             assert kwargs["allow_redirects"] is False
             return Response()
 

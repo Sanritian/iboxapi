@@ -12,7 +12,7 @@ from aiohttp.abc import AbstractResolver
 from app.models import http_url
 
 
-REQUEST_HEADERS = {"Accept": "application/json", "User-Agent": "BoxAPI/0.1 (Source health check)"}
+REQUEST_HEADERS = {"Accept": "application/json", "User-Agent": "iBoxAPI/0.1 (Source health check)"}
 TVBOX_HEADERS = {**REQUEST_HEADERS, "User-Agent": "okhttp/3.12.13"}
 HTML_START = re.compile(rb'\s*(?:<!--[\s\S]*?-->\s*)*(?:<!doctype\s+html\b|<(?:html|head|body)\b)', re.I)
 

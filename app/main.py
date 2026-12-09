@@ -23,6 +23,7 @@ from app.models import AccountInput, AdScanInput, BatchDeleteInput, BatchInput, 
 from app.network import detection_error
 from app.storage import Store
 from app.subscriptions import monitor_links, read_subscription
+from app.software import register_software, subscription_page
 from app.tvbox import config_parts, edit_source_record, import_live_source, import_source, live_identity, published_site, relative_references, site_plugin_package, split_live_sources
 
 
@@ -73,19 +74,20 @@ def create_app(data_dir: str | None = None, admin_password: str | None = None):
             with suppress(asyncio.CancelledError):
                 await monitor
 
-    application = FastAPI(title="BoxAPI · 源控制台", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+    application = FastAPI(title="iBoxAPI · 源控制台", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 
     @application.middleware("http")
     async def guard(request: Request, call_next):
         if request.method in {"POST", "PUT", "PATCH", "DELETE"}:
             if request.headers.get("X-BoxAPI") != "1":
                 return JSONResponse({"detail": "缺少安全请求头"}, status_code=403)
-            body = bytearray()
-            async for chunk in request.stream():
-                body.extend(chunk)
-                if len(body) > 2_000_000:
-                    return JSONResponse({"detail": "请求超过 2 MB 限制"}, status_code=413)
-            request._body = bytes(body)
+            if (request.method, request.url.path) != ("POST", "/api/software/apk"):
+                body = bytearray()
+                async for chunk in request.stream():
+                    body.extend(chunk)
+                    if len(body) > 2_000_000:
+                        return JSONResponse({"detail": "请求超过 2 MB 限制"}, status_code=413)
+                request._body = bytes(body)
         response = await call_next(request)
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Referrer-Policy"] = "no-referrer"
@@ -210,10 +212,13 @@ def create_app(data_dir: str | None = None, admin_password: str | None = None):
             total = connection.execute("SELECT COUNT(*) FROM sources").fetchone()[0]
             enabled = connection.execute("SELECT COUNT(*) FROM sources WHERE json_extract(body, '$.enabled')=1").fetchone()[0]
             live_total, live_enabled = connection.execute("SELECT COUNT(*), COALESCE(SUM(enabled), 0) FROM live_sources").fetchone()
+            link_total = connection.execute("SELECT COUNT(*) FROM subscription_links").fetchone()[0]
+            software_total = connection.execute("SELECT COUNT(*) FROM tv_apps").fetchone()[0]
             rules = connection.execute("SELECT COUNT(*) FROM rules").fetchone()[0]
             groups = [row[0] for row in connection.execute("SELECT DISTINCT json_extract(body, '$.group') FROM sources ORDER BY 1")]
             events = [dict(row) for row in connection.execute("SELECT * FROM events ORDER BY id DESC LIMIT 15")]
-        return {"total": total, "enabled": enabled, "live_total": live_total, "live_enabled": live_enabled, "rules": rules, "groups": groups, "events": events}
+        return {"total": total, "enabled": enabled, "live_total": live_total, "live_enabled": live_enabled,
+                "link_total": link_total, "software_total": software_total, "rules": rules, "groups": groups, "events": events}
 
     @api.get("/sources")
     def sources(request: Request, q: str = Query(default="", max_length=100), group: str = Query(default="", max_length=60), page: int = Query(default=1, ge=1), size: int = Query(default=25, ge=1, le=100)):
@@ -519,7 +524,7 @@ def create_app(data_dir: str | None = None, admin_password: str | None = None):
             sources = [json.loads(row[0]) for row in connection.execute("SELECT body FROM sources ORDER BY id")]
             globals_ = json.loads(connection.execute("SELECT value FROM settings WHERE key='tvbox_globals'").fetchone()[0])
             lives = [{"entry": source["entry"], "enabled": source["enabled"]} for source in Store.live_sources(connection)]
-        return JSONResponse({"version": 3, "sources": sources, "live_sources": lives, "tvbox": globals_}, headers={"Content-Disposition": 'attachment; filename="boxapi-sources.json"'})
+        return JSONResponse({"version": 3, "sources": sources, "live_sources": lives, "tvbox": globals_}, headers={"Content-Disposition": 'attachment; filename="iBoxAPI-sources.json"'})
 
     @api.get("/publication")
     def publication(request: Request):
@@ -581,15 +586,27 @@ def create_app(data_dir: str | None = None, admin_password: str | None = None):
         database = store(request)
         if not hmac.compare_digest(token.encode(), database.setting("token").encode()):
             raise HTTPException(404, "配置不存在")
-        return published_feed(database)
+        return published_feed(database, request, f"/tvbox/{token}.json")
 
-    def published_feed(database):
-        version = database.setting("active_publication")
+    def published_feed(database, request, feed_path="/"):
         with database.connect() as connection:
-            row = connection.execute("SELECT body FROM publications WHERE id=?", (version,)).fetchone()
+            row = connection.execute("SELECT id, body, created_at FROM publications WHERE id=(SELECT value FROM settings WHERE key='active_publication')").fetchone()
         if not row:
             raise HTTPException(404, "尚未发布配置")
-        return JSONResponse(json.loads(row[0]))
+        config = json.loads(row["body"])
+        accept = request.headers.get("accept", "").lower()
+        browser = request.headers.get("sec-fetch-mode") in (None, "navigate") and any(
+            part.split(";", 1)[0].strip() == "text/html" and not any(
+                param.strip() in ("q=0", "q=0.0", "q=0.00", "q=0.000") for param in part.split(";")[1:]
+            ) for part in accept.split(",")
+        )
+        output = request.query_params.get("format")
+        if output == "html" or (output != "json" and browser):
+            response = subscription_page(database, row, config, feed_path)
+        else:
+            response = JSONResponse(config)
+        response.headers["Vary"] = "Accept, Sec-Fetch-Mode"
+        return response
 
     @api.get("/rules")
     def rules(request: Request):
@@ -640,6 +657,7 @@ def create_app(data_dir: str | None = None, admin_password: str | None = None):
             database.event(connection, "广告预览", f"规则 {body.rule_id} · 命中 {result['matched_count']} 个分片 · {'允许导出' if result['safe'] else '触发保护'}")
         return result
 
+    register_software(application, api, directory, store)
     application.include_router(api)
     application.mount("/static", StaticFiles(directory=STATIC), name="static")
 
@@ -651,7 +669,7 @@ def create_app(data_dir: str | None = None, admin_password: str | None = None):
     def index(request: Request):
         database = store(request)
         if database.setting("short_feed") == "1":
-            return published_feed(database)
+            return published_feed(database, request)
         return admin_index()
 
     return application

@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>iBoxAPI · 媒体信息订阅</title>
+  <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/style.css">
+  <link rel="stylesheet" href="/static/subscription.css">
+  <script defer src="/static/subscription.js"></script>
+</head>
+<body class="subscription-page">
+  <header class="feed-topbar" id="top">
+    <div class="feed-shell feed-topbar-inner">
+      <a class="wordmark" href="#top" aria-label="iBoxAPI 首页">iBox<span>API</span></a>
+      <nav aria-label="页面导航"><a href="#software">软件下载</a><a class="secondary" href="/admin">管理后台 <span aria-hidden="true">↗</span></a></nav>
+    </div>
+  </header>
+  <main>
+    <section class="feed-hero" aria-labelledby="subscription-title">
+      <div class="feed-shell feed-overview">
+        <header class="feed-heading">
+          <span class="eyebrow">TVBOX SUBSCRIPTION</span>
+          <h1 id="subscription-title">媒体信息订阅</h1>
+          <p id="feed-instructions">复制订阅地址，粘贴到 TVBox，即可同时加载影视和直播配置。</p>
+        </header>
+        <section class="feed-publication" aria-label="当前发布">
+          <header><h2>当前发布</h2><span class="feed-publication-version">v__VERSION__</span></header>
+          <div class="feed-publication-metrics">
+            <div class="feed-publication-count"><span>影视源</span><strong>__SITES__</strong></div>
+            <div class="feed-publication-count"><span>软件数</span><strong>__SOFTWARE_COUNT__</strong></div>
+          </div>
+        </section>
+        <div class="panel feed-subscribe">
+          <label class="feed-address" for="address">TVBox 订阅地址</label>
+          <div class="feed-copy-row"><input id="address" readonly spellcheck="false" aria-describedby="feed-instructions"><button id="copy" class="primary" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true" focusable="false"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg>复制订阅地址</button></div>
+          <div class="feed-copy-meta"><span id="feedback" role="status"></span></div>
+        </div>
+      </div>
+    </section>
+    <section id="software" class="feed-shell feed-library" aria-labelledby="library-title">
+      <h2 id="library-title">媒体软件下载</h2>
+      <p>下载适用于订阅的软件</p>
+      <div class="library-filters" id="library-filters" hidden>
+        <label>搜索软件<input id="software-search" type="search" placeholder="输入名称或说明"></label>
+        <label>下载类型<select id="software-kind"><option value="">全部类型</option><option value="apk">APK 安装包</option><option value="link">外部下载</option></select></label>
+        <output id="library-count" aria-live="polite"></output>
+      </div>
+      <div class="panel software-list">__SOFTWARE__</div>
+      <p class="library-empty" id="library-no-results" hidden>没有匹配的软件，试试其他关键词或下载类型。</p>
+    </section>
+  </main>
+</body>
+</html>

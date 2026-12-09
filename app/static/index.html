@@ -4,33 +4,43 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light">
-  <title>BoxAPI · 源控制台</title>
+  <title>iBoxAPI · 源控制台</title>
   <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/static/style.css">
   <script src="/static/app.js" defer></script>
 </head>
 <body>
   <section id="login-screen" class="login-screen" hidden>
-    <div class="login-story"><div class="wordmark">BOX<span>API</span><i>自托管 · 自己掌握</i></div><h1>好用的源，<br>有序地留下来。</h1><p>从一个源到一整个源库。<br>在自己的设备上维护，向自己的电视发布。</p><div class="signal-line"><span>影视源</span><b>→</b><span>你的源库</span><b>→</b><span>TVBox</span></div></div>
+    <div class="login-story"><div class="wordmark">iBox<span>API</span><i>自托管 · 自己掌握</i></div><h1>好用的源，<br>有序地留下来。</h1><p>从一个源到一整个源库。<br>在自己的设备上维护，向自己的电视发布。</p><div class="signal-line"><span>影视源</span><b>→</b><span>你的源库</span><b>→</b><span>TVBox</span></div></div>
     <form id="login-form" class="login-card"><span class="eyebrow">PRIVATE CONSOLE</span><h2>进入源控制台</h2><p>初始用户名为 <code>admin</code>。</p><label>用户名<input name="username" value="admin" autocomplete="username" maxlength="64" required></label><label>管理员密码<input name="password" type="password" autocomplete="current-password" maxlength="1024" required autofocus></label><button class="primary" type="submit">登录控制台 <span>→</span></button><p id="login-error" class="error" role="alert"></p><small>首次部署未设置密码？在服务的数据目录中查看<br><code>bootstrap-password</code> 文件。</small></form>
   </section>
   <div id="workspace" class="workspace" hidden>
-    <aside class="sidebar">
-      <a class="wordmark" href="/admin" aria-label="BoxAPI 后台首页">BOX<span>API</span></a><div class="workspace-label">个人媒体基础设施</div>
+    <div id="sidebar-backdrop" class="sidebar-backdrop" hidden></div>
+    <aside id="admin-sidebar" class="sidebar">
+      <a class="wordmark" href="/admin" aria-label="iBoxAPI 后台首页">iBox<span>API</span></a><div class="workspace-label">个人媒体基础设施</div>
       <nav aria-label="主要导航">
         <button data-view="sources" class="nav-item active"><span>▤</span>影视源库<b id="nav-count">0</b></button>
         <button data-view="live" class="nav-item"><span>◉</span>直播源库<b id="nav-live-count">0</b></button>
-        <button data-view="links" class="nav-item"><span>↔</span>接口源库</button>
+        <button data-view="links" class="nav-item"><span>↔</span>接口源库<b id="nav-link-count">—</b></button>
         <button data-view="rules" class="nav-item"><span>⌁</span>广告规则<em>预览</em></button>
         <button data-view="publication" class="nav-item"><span>↗</span>配置发布</button>
         <button data-view="account" class="nav-item"><span>⚙</span>账号设置</button>
+        <button data-view="software" class="nav-item"><span>↓</span>软件源库<b id="nav-software-count">—</b></button>
         <button data-view="events" class="nav-item"><span>≡</span>操作记录</button>
       </nav>
       <div class="sidebar-bottom"><span class="status-dot"></span> 独立部署 · 数据自持有<p>本机 / NAS / 云服务器</p><button data-action="logout" class="text-button">退出登录 ↗</button></div>
     </aside>
     <main>
-      <header class="topbar"><span>工作空间 <b>/</b> <strong id="breadcrumb">影视源库</strong></span><span class="local-badge">BOXAPI <small>基础版</small></span></header>
-      <div class="page">
+      <header class="topbar">
+        <div class="topbar-leading">
+          <button id="sidebar-toggle" type="button" class="sidebar-toggle" aria-label="打开导航" aria-controls="admin-sidebar" aria-expanded="false">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true" focusable="false"><path class="menu-icon" d="M4 6h16M4 12h16M4 18h16"/><path class="close-icon" d="m6 6 12 12M18 6 6 18"/></svg>
+          </button>
+          <span>工作空间 <b>/</b> <strong id="breadcrumb">影视源库</strong></span>
+        </div>
+        <span class="local-badge">iBoxAPI <small>基础版</small></span>
+      </header>
+      <div id="admin-page" class="page">
         <section class="page-heading"><div><span class="eyebrow" id="page-eyebrow">SOURCE LIBRARY</span><h1 id="page-title">你的影视源，一处管理。</h1><p id="page-subtitle">整理、检测、发布。让电视端只需要一个配置地址。</p></div><button class="primary" id="heading-action" data-action="add-source">＋ 添加影视源</button></section>
         <section id="sources-view" class="view">
           <div class="library-layout"><div class="library-main">
@@ -51,7 +61,7 @@
           <div class="panel">
             <div class="toolbar"><strong id="link-summary">订阅地址</strong></div>
             <div id="link-table" class="table-scroll" hidden><table><thead><tr><th>订阅地址</th><th>检测结果</th><th>最后检查</th><th>操作</th></tr></thead><tbody id="link-rows"></tbody></table></div>
-            <div id="link-empty" class="empty" hidden><h3>还没有收藏的接口</h3><p>添加别人分享的 TVBox 订阅地址，BoxAPI 会自动检查。</p></div>
+            <div id="link-empty" class="empty" hidden><h3>还没有收藏的接口</h3><p>添加别人分享的 TVBox 订阅地址，iBoxAPI 会自动检查。</p></div>
           </div>
           <div class="notice live-note"><strong>可导入的地址才会出现在下拉框</strong><p>添加后自动检测，之后每 6 小时复查。失败的地址留在这里，可手动重查或删除。检测不代表能播放，也不会自动导入。</p><button class="text-button" data-view="sources">前往影视源库 →</button></div>
         </section>
@@ -67,15 +77,48 @@
         <section id="publication-view" class="view" hidden>
           <div class="panel subscription-panel"><div><span class="eyebrow">PRIVATE · 带令牌</span><h2>私密订阅地址</h2><p>地址包含访问令牌，请像密码一样保管。公网部署请使用 HTTPS。</p></div><div class="subscription-actions"><button class="primary" data-action="copy-feed">复制订阅地址</button><button class="secondary danger" data-action="rotate">重置地址</button></div><label class="subscription-url">订阅地址（点击显示）<input id="feed-url" type="password" readonly autocomplete="off" aria-label="订阅地址"></label></div>
           <div class="panel subscription-panel short-panel"><div><span class="eyebrow">PUBLIC · 无需令牌</span><h2>根地址订阅</h2><p id="short-feed-status" aria-live="polite">默认关闭。开启后，任何能访问服务的人都能读取已发布的订阅。后台入口为 <a href="/admin">/admin</a>。</p></div><div class="subscription-actions"><button class="secondary" id="toggle-short-feed" data-action="toggle-short-feed">启用短地址</button><button class="primary" id="copy-short-feed" data-action="copy-short-feed" hidden>复制短地址</button></div><label class="subscription-url" id="short-url-label" hidden>短地址<input id="short-feed-url" readonly aria-label="短地址"></label></div>
+          <p><a id="show-subscription" href="/" target="_blank" rel="noreferrer" hidden>打开订阅展示页 ↗</a></p>
           <div class="section-title"><h2>发布历史</h2><span>保留最近 30 个版本 · 回滚不修改源库草稿</span></div><div class="panel table-scroll"><table><thead><tr><th>版本</th><th>发布时间</th><th>已发布的源</th><th>状态</th><th>操作</th></tr></thead><tbody id="version-rows"></tbody></table><div id="versions-empty" class="empty" hidden><h3>还没有发布过配置</h3><p>添加影视源或直播源后，点击“发布当前配置”。</p></div></div>
         </section>
+        <section id="software-view" class="view" hidden>
+          <div class="panel collection-toolbar"><div><span class="eyebrow">APP DIRECTORY</span><h2>管理公开的软件资源</h2><p>下载链接和 APK 会立即显示在订阅展示页，无需重新发布。</p></div><span class="collection-mark" aria-hidden="true">↓</span></div>
+          <div class="panel table-scroll"><table><thead><tr><th>软件</th><th>提供方式</th><th>操作</th></tr></thead><tbody id="software-rows"></tbody></table><p id="software-empty" class="empty">还没有电视软件，请先添加下载链接或上传 APK。</p></div>
+        </section>
         <section id="account-view" class="view" hidden>
-          <form id="account-form" class="panel account-panel"><span class="eyebrow">ADMIN · 单管理员</span><h2>修改登录凭据</h2><p>保存后，所有后台会话会退出。电视订阅地址不受影响。</p><label>用户名<input name="username" autocomplete="username" maxlength="64" required></label><label>当前密码<input name="current_password" type="password" autocomplete="current-password" maxlength="1024" required></label><label>新密码（仅改用户名可留空）<input name="password" type="password" autocomplete="new-password" minlength="12" maxlength="1024" placeholder="至少 12 个字符"></label><label>确认新密码<input name="confirm_password" type="password" autocomplete="new-password" maxlength="1024"></label><button class="primary" type="submit">保存账号设置</button></form>
+          <div class="panel collection-toolbar"><div><span class="eyebrow">ADMIN · 单管理员</span><h2>保护管理后台</h2><p>修改用户名或密码后，所有后台会话都会退出；订阅地址不受影响。</p></div><span class="collection-mark" aria-hidden="true">⌑</span></div>
         </section>
         <section id="events-view" class="view" hidden><div class="panel"><div class="panel-heading"><h2>最近操作</h2><span>显示最近 15 条 · 时间使用本地时区</span></div><div id="event-list"></div></div></section>
       </div>
     </main>
   </div>
+  <dialog id="software-dialog" class="management-dialog" aria-labelledby="software-dialog-title"><form id="software-form">
+    <header class="dialog-heading"><div><span class="eyebrow">APP DIRECTORY</span><h2 id="software-dialog-title">添加软件源</h2></div><button type="button" data-close class="icon-button" aria-label="关闭">×</button></header>
+    <p>新增后立即显示在订阅展示页，无需重新发布。</p>
+    <label>常用软件<select id="software-presets"><option value="">自定义软件</option><option value="vlc">VLC for Android</option><option value="just">Just (Video) Player</option></select></label>
+    <label>软件名称<input name="name" required maxlength="100" placeholder="例如：CleanYouTV"></label>
+    <label>使用说明（可选）<input name="description" maxlength="300"></label>
+    <label>提供方式<select name="kind"><option value="link">官方下载链接</option><option value="apk">上传 APK</option></select></label>
+    <label id="software-url-label">HTTPS 下载链接<input name="url" type="url" maxlength="2048" required></label>
+    <label id="software-apk-label" hidden>单个 APK（最多 128 MiB）<input name="apk" type="file" accept=".apk"></label>
+    <footer class="dialog-footer"><button type="button" class="secondary" data-close>取消</button><button type="submit" class="primary">添加软件</button></footer>
+  </form></dialog>
+  <dialog id="account-dialog" class="management-dialog" aria-labelledby="account-dialog-title"><form id="account-form">
+    <header class="dialog-heading"><div><span class="eyebrow">ADMIN · 单管理员</span><h2 id="account-dialog-title">修改登录凭据</h2></div><button type="button" data-close class="icon-button" aria-label="关闭">×</button></header>
+    <label>用户名<input name="username" autocomplete="username" maxlength="64" required></label>
+    <label>当前密码<input name="current_password" type="password" autocomplete="current-password" maxlength="1024" required></label>
+    <label>新密码（仅改用户名可留空）<input name="password" type="password" autocomplete="new-password" minlength="12" maxlength="1024" placeholder="至少 12 个字符"></label>
+    <label>确认新密码<input name="confirm_password" type="password" autocomplete="new-password" maxlength="1024"></label>
+    <footer class="dialog-footer"><button type="button" class="secondary" data-close>取消</button><button class="primary" type="submit">保存凭据</button></footer>
+  </form></dialog>
+  <dialog id="software-edit-dialog" aria-labelledby="software-edit-title"><form id="software-edit-form">
+    <header class="dialog-heading"><div><span class="eyebrow">TV SOFTWARE</span><h2 id="software-edit-title">编辑软件</h2></div><button type="button" data-close class="icon-button" aria-label="关闭">×</button></header>
+    <input type="hidden" name="app_id">
+    <label>软件名称<input name="name" required maxlength="100"></label>
+    <label>软件说明<textarea name="description" rows="3" maxlength="300"></textarea></label>
+    <label id="software-edit-url">HTTPS 下载地址<input name="url" type="url" maxlength="2048"></label>
+    <p id="software-edit-apk" class="muted" hidden>只更新软件资料，保留已上传的 APK 和下载地址。</p>
+    <footer class="dialog-footer"><button type="button" data-close class="secondary">取消</button><button type="submit" class="primary">保存修改</button></footer>
+  </form></dialog>
   <dialog id="source-dialog"><form id="source-form">
     <header class="dialog-heading"><div><span class="eyebrow">SOURCE SETTINGS</span><h2 id="source-dialog-title">添加影视源</h2></div><button type="button" data-close class="icon-button" aria-label="关闭">×</button></header>
     <input name="id" type="hidden">
@@ -111,7 +154,7 @@
   </form></dialog>
   <dialog id="import-dialog"><form id="import-form">
     <header class="dialog-heading"><div><span class="eyebrow">IMPORT CONFIGURATION</span><h2>导入源配置</h2></div><button type="button" data-close class="icon-button" aria-label="关闭">×</button></header>
-    <p>导入 TVBox 单仓配置或 BoxAPI 备份。检查后，可分别勾选要导入的影视源和直播源。</p>
+    <p>导入 TVBox 单仓配置或 iBoxAPI 备份。检查后，可分别勾选要导入的影视源和直播源。</p>
     <label for="import-url">TVBox 订阅地址</label>
     <div class="subscription-picker">
       <div class="subscription-picker-input"><input id="import-url" type="text" inputmode="url" spellcheck="false" autocomplete="off" maxlength="2048" placeholder="输入地址或从接口源库选择"><button id="import-link-toggle" type="button" class="secondary" aria-expanded="false" aria-controls="import-link-options">从库中选 ▾</button></div>

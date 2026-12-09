@@ -40,6 +40,7 @@ def test_link_library_filters_and_recovers_without_importing(admin, monkeypatch,
     assert wait_for_status(admin, good, 'ready')['checked_at']
     assert '超时' in wait_for_status(admin, retry, 'failed')['detail']
     assert '多仓' in wait_for_status(admin, page, 'failed')['detail']
+    assert admin.get('/api/overview').json()['link_total'] == 3
     assert admin.get(f'{ENDPOINT}?ready=true').json() == [{'id': good, 'name': '好用的接口', 'url': good_url}]
     assert admin.get('/api/sources').json()['total'] == 0
     responses[retry_url] = config
@@ -55,6 +56,7 @@ def test_link_library_filters_and_recovers_without_importing(admin, monkeypatch,
     assert [row['id'] for row in admin.get(f'{ENDPOINT}?ready=true').json()] == [retry]
     assert admin.post('/api/import/subscription', json={'url': retry_url}).json()['preview']['created'] == 1
     assert admin.delete(f'{ENDPOINT}/{good}').is_success
+    assert admin.get('/api/overview').json()['link_total'] == 2
     assert {row['id'] for row in admin.get(ENDPOINT).json()} == {page, retry}
 
 
