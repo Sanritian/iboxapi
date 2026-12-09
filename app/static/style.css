@@ -96,6 +96,11 @@ button:focus-visible,a:focus-visible {
   letter-spacing:-1.4px;
   line-height:1.1;
 }
+.wordmark-icon {
+  margin-inline-end:8px;
+  vertical-align:baseline;
+  transform:translateY(1px);
+}
 .wordmark>span {
   color:var(--accent);
   font-weight:400;
