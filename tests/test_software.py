@@ -26,7 +26,7 @@ def upload(client):
     return result.json()["id"], content
 
 
-def test_subscription_defaults_to_json_and_html_is_opt_in(admin, source_body):
+def test_subscription_distinguishes_browser_navigation_from_tvbox(admin, source_body):
     private = publish(admin, source_body)
     assert 'id="subscription-title"' not in admin.get("/", headers=BROWSER).text
     assert admin.post("/api/publication/short-address", json={"enabled": True}).is_success
@@ -34,16 +34,26 @@ def test_subscription_defaults_to_json_and_html_is_opt_in(admin, source_body):
     for path in (private, "/"):
         response = admin.get(f"{path}?format=html", headers=BROWSER)
         assert response.headers["content-type"].startswith("text/html")
-        assert response.headers["vary"] == "Accept, Sec-Fetch-Mode"
+        assert response.headers["vary"] == "Accept, Sec-Fetch-Mode, User-Agent"
         assert "复制订阅地址" in response.text
         assert source_body["api"] not in response.text
         browser_response = admin.get(path, headers=BROWSER)
         assert browser_response.headers["content-type"].startswith("text/html")
-        for headers in ({"Accept": "text/html"}, {"Accept": "*/*"}, {**BROWSER, "Sec-Fetch-Mode": "cors"}):
+        http_browser = {
+            "Accept": BROWSER["Accept"],
+            "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+        }
+        assert admin.get(path, headers=http_browser).headers["content-type"].startswith("text/html")
+        for headers in (
+            {"Accept": "text/html", "User-Agent": "okhttp/3.12.13"},
+            {**http_browser, "Accept": "*/*"},
+            {**http_browser, "Sec-Fetch-Mode": "cors"},
+        ):
             response = admin.get(path, headers=headers)
             assert response.headers["content-type"] == "application/json"
             assert response.json() == expected
         assert admin.get(f"{path}?format=json", headers=BROWSER).json() == expected
+        assert admin.get(f"{path}?format=json", headers=http_browser).json() == expected
     assert admin.get("/tvbox/wrong.json?format=html", headers=BROWSER).status_code == 404
 
 
