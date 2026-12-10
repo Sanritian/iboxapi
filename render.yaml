@@ -1,0 +1,22 @@
+services:
+  - type: web
+    name: iboxapi
+    runtime: python
+    plan: 0.5c-512mb
+    autoDeployTrigger: commit
+    buildCommand: python -m pip install -r requirements.txt
+    startCommand: python -m uvicorn app.main:app --host 0.0.0.0 --port "$PORT" --workers 1 --no-access-log --no-proxy-headers
+    healthCheckPath: /healthz
+    disk:
+      name: iboxapi-data
+      mountPath: /var/data
+      sizeGB: 1
+    envVars:
+      - key: PYTHON_VERSION
+        value: '3.14.10'
+      - key: DATA_DIR
+        value: /var/data/iboxapi
+      - key: COOKIE_SECURE
+        value: 'true'
+      - key: ADMIN_PASSWORD
+        sync: false

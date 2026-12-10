@@ -96,6 +96,12 @@ function safeHost(url) {
   try { const parsed = new URL(url); return parsed.host + parsed.pathname; } catch { return '地址无效'; }
 }
 
+function httpUrl(path) {
+  const url = new URL(path, location.origin);
+  url.protocol = 'http:';
+  return url.href;
+}
+
 async function refreshMeta() {
   const [overview, publication] = await Promise.all([api('/api/overview'), api('/api/publication')]);
   state.overview = overview;
@@ -112,8 +118,8 @@ async function refreshMeta() {
   element('group-filter').innerHTML = '<option value="">全部分组</option>' + overview.groups.map((group) => `<option value="${escapeHtml(group)}">${escapeHtml(group)}</option>`).join('');
   element('group-filter').value = overview.groups.includes(previousGroup) ? previousGroup : '';
   element('known-groups').innerHTML = overview.groups.map((group) => `<option value="${escapeHtml(group)}"></option>`).join('');
-  element('feed-url').value = new URL(publication.path, location.origin).href;
-  element('short-feed-url').value = location.origin;
+  element('feed-url').value = httpUrl(publication.path);
+  element('short-feed-url').value = httpUrl('/');
   element('show-subscription').hidden = !publication.active;
   element('show-subscription').href = `${publication.short_enabled ? '/' : publication.path}?format=html`;
   element('short-url-label').hidden = !publication.short_enabled;
@@ -478,7 +484,7 @@ async function action(name, id, button) {
   }
   if (name === 'copy-feed') {
     if (!state.publication.active) { notify('请先发布一次配置，再复制订阅地址'); return; }
-    const url = new URL(state.publication.path, location.origin).href;
+    const url = httpUrl(state.publication.path);
     if (navigator.clipboard && window.isSecureContext) { await navigator.clipboard.writeText(url); notify('订阅地址已复制，请勿公开分享'); }
     else { await switchView('publication'); element('feed-url').type = 'text'; element('feed-url').select(); notify('当前浏览器不允许直接复制，请复制已选中的地址'); }
   }
