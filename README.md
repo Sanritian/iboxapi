@@ -32,7 +32,7 @@ TVBox 直接访问配置中的上游地址。iBoxAPI 不处理视频，也不修
 .venv/bin/uvicorn app.main:app --host 0.0.0.0 --port 8000 --no-access-log --no-proxy-headers
 ```
 
-无需重建虚拟环境；更新后运行 `.venv/bin/pip install -r requirements.txt` 安装新依赖。容器部署更新代码后使用 `docker compose up -d --build`，保留原数据卷。只向可信局域网开放端口。
+无需重建虚拟环境；更新后运行 `.venv/bin/pip install -r requirements.txt` 安装新依赖。容器部署更新代码后使用 `docker compose up -d --build`，保留原数据卷。公网访问设置见下文。
 
 ## 当前边界
 
@@ -76,7 +76,9 @@ docker compose up -d --build
 docker compose logs --tail=50 boxapi
 ```
 
-默认绑定 `127.0.0.1:8000`，数据存储在命名卷 `boxapi_data`。未设置 `ADMIN_PASSWORD` 时查看自动生成的密码：
+首次部署才需要复制 `.env.example`，不要覆盖已有的 `.env`。Compose 默认绑定 `0.0.0.0:8000`；如果旧 `.env` 里写了 `BIND_ADDRESS=127.0.0.1`，需改为 `0.0.0.0` 后重新运行 `docker compose up -d --build`。云服务器还需在安全组和防火墙放行 TCP `8000`，然后从外网访问 `http://公网IP:8000/healthz` 验证。
+
+数据存储在命名卷 `boxapi_data`。未设置 `ADMIN_PASSWORD` 时查看自动生成的密码：
 
 ```bash
 docker compose exec boxapi cat /data/bootstrap-password
@@ -87,14 +89,14 @@ docker compose exec boxapi cat /data/bootstrap-password
 | 变量 | 默认值 | 用途 |
 | --- | --- | --- |
 | `ADMIN_PASSWORD` | 空 | 尚未通过后台保存凭据时使用的管理员密码，至少 12 个字符 |
-| `BIND_ADDRESS` | `127.0.0.1` | NAS 局域网使用可改为 `0.0.0.0`，务必配置防火墙 |
+| `BIND_ADDRESS` | `0.0.0.0` | 默认允许外部连接；只允许本机访问时设为 `127.0.0.1` |
 | `PORT` | `8000` | 宿主机端口 |
 | `COOKIE_SECURE` | `false` | HTTPS 部署必须设为 `true`；纯 HTTP 下设为 true 将无法维持登录 |
 | `DATA_DIR` | 本机为 `data` | 本机运行可覆盖数据路径；Compose 固定映射容器 `/data` |
 
 NAS 的 Compose / 项目功能可直接使用本仓库。镜像构建使用 Python 官方镜像，具体 CPU 架构能否构建取决于基础镜像和依赖是否支持；本项目没有在所有 NAS 架构上实测。需要宿主机目录挂载时，将命名卷替换为 `./data:/data`，提前创建目录并赋予容器用户 `10001:10001` 读写权限。
 
-公网部署建议将应用留在回环地址后，由反向代理提供 HTTPS，并限制后台访问。通过实际域名打开后台再复制订阅地址；本版部署在域名根路径，不支持子路径前缀。反向代理应禁用包含订阅令牌的路径日志，设置请求体限制和登录限速。应用不信任转发 IP 头，代理后的登录限制可能由所有管理员请求共享。
+直接访问 `8000` 使用 HTTP，不加密管理员密码和订阅令牌。建议限制防火墙来源；长期公网部署建议改用 HTTPS 反向代理，并让应用仅监听回环地址。通过实际访问地址打开后台再复制订阅地址；本版部署在域名根路径，不支持子路径前缀。反向代理应禁用包含订阅令牌的路径日志，设置请求体限制和登录限速。应用不信任转发 IP 头，代理后的登录限制可能由所有管理员请求共享。
 
 不要运行多个 Uvicorn worker，也不要同时启动多个服务访问同一个数据库：启动时会清理会话，当前也没有跨进程限流协调。Docker 重启后源库和订阅令牌保留，但需要重新登录。
 

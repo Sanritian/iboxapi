@@ -2,7 +2,7 @@ services:
   boxapi:
     build: .
     ports:
-      - "${BIND_ADDRESS:-127.0.0.1}:${PORT:-8000}:8000"
+      - "${BIND_ADDRESS:-0.0.0.0}:${PORT:-8000}:8000"
     environment:
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
       COOKIE_SECURE: ${COOKIE_SECURE:-false}
