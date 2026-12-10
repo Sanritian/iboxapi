@@ -667,9 +667,20 @@ def create_app(data_dir: str | None = None, admin_password: str | None = None):
         if not row:
             raise HTTPException(404, "尚未发布配置")
         config = json.loads(row["body"])
-        if request.query_params.get("format") == "html":
-            return subscription_page(database, row, config, feed_path, directory / "apk")
-        return JSONResponse(config)
+        accept = request.headers.get("accept", "").lower()
+        browser_navigation = request.headers.get("sec-fetch-mode") == "navigate" and any(
+            part.split(";", 1)[0].strip() == "text/html" and not any(
+                param.strip() in ("q=0", "q=0.0", "q=0.00", "q=0.000") for param in part.split(";")[1:]
+            ) for part in accept.split(",")
+        )
+        if request.query_params.get("format") == "html" or (
+            request.query_params.get("format") != "json" and browser_navigation
+        ):
+            response = subscription_page(database, row, config, feed_path, directory / "apk")
+        else:
+            response = JSONResponse(config)
+        response.headers["Vary"] = "Accept, Sec-Fetch-Mode"
+        return response
 
     register_software(application, api, directory, store)
     application.include_router(api)

@@ -34,9 +34,12 @@ def test_subscription_defaults_to_json_and_html_is_opt_in(admin, source_body):
     for path in (private, "/"):
         response = admin.get(f"{path}?format=html", headers=BROWSER)
         assert response.headers["content-type"].startswith("text/html")
+        assert response.headers["vary"] == "Accept, Sec-Fetch-Mode"
         assert "复制订阅地址" in response.text
         assert source_body["api"] not in response.text
-        for headers in (BROWSER, {"Accept": "text/html"}, {"Accept": "*/*"}):
+        browser_response = admin.get(path, headers=BROWSER)
+        assert browser_response.headers["content-type"].startswith("text/html")
+        for headers in ({"Accept": "text/html"}, {"Accept": "*/*"}, {**BROWSER, "Sec-Fetch-Mode": "cors"}):
             response = admin.get(path, headers=headers)
             assert response.headers["content-type"] == "application/json"
             assert response.json() == expected
