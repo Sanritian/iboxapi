@@ -26,26 +26,27 @@ def upload(client):
     return result.json()["id"], content
 
 
-def test_subscription_content_negotiation(admin, source_body):
+def test_subscription_defaults_to_json_and_html_is_opt_in(admin, source_body):
     private = publish(admin, source_body)
     assert 'id="subscription-title"' not in admin.get("/", headers=BROWSER).text
     assert admin.post("/api/publication/short-address", json={"enabled": True}).is_success
     expected = admin.get(private).json()
     for path in (private, "/"):
-        response = admin.get(path, headers=BROWSER)
+        response = admin.get(f"{path}?format=html", headers=BROWSER)
         assert response.headers["content-type"].startswith("text/html")
-        assert response.headers["vary"] == "Accept, Sec-Fetch-Mode"
         assert "复制订阅地址" in response.text
         assert source_body["api"] not in response.text
-        assert admin.get(path, headers={**BROWSER, "Sec-Fetch-Mode": "cors"}).json() == expected
-        assert admin.get(path, headers={"Accept": "application/json"}).json() == expected
+        for headers in (BROWSER, {"Accept": "text/html"}, {"Accept": "*/*"}):
+            response = admin.get(path, headers=headers)
+            assert response.headers["content-type"] == "application/json"
+            assert response.json() == expected
         assert admin.get(f"{path}?format=json", headers=BROWSER).json() == expected
     assert admin.get("/tvbox/wrong.json?format=html", headers=BROWSER).status_code == 404
 
 
 def test_public_page_uses_media_subscription_title_and_hides_live_count(admin, source_body):
     private = publish(admin, source_body)
-    response = admin.get(private, headers=BROWSER)
+    response = admin.get(f"{private}?format=html", headers=BROWSER)
     assert "媒体信息订阅" in response.text
     assert "个人媒体信息订阅" not in response.text
     assert "电视订阅" not in response.text
@@ -66,7 +67,7 @@ def test_public_software_cards_use_local_icons_and_initials(admin, source_body):
         assert admin.post("/api/software", json={"name": name, "url": url}).is_success
 
     admin.cookies.clear()
-    page = admin.get(feed, headers=BROWSER).text
+    page = admin.get(f"{feed}?format=html", headers=BROWSER).text
     assert page.count('<article data-kind="link" data-platforms="">') == 3
     for icon in ("vlc", "just"):
         path = f"/static/software-icons/{icon}.png"
@@ -88,7 +89,7 @@ def test_apk_icon_is_extracted_served_and_removed_with_apk(admin, source_body, m
     assert response.status_code == 200
     assert response.headers["content-type"].startswith("image/png")
     assert response.content == icon_data
-    page = admin.get(feed, headers=BROWSER).text
+    page = admin.get(f"{feed}?format=html", headers=BROWSER).text
     assert f'src="{icon_path}"' in page
 
     admin.cookies.clear()
@@ -132,7 +133,7 @@ def test_software_download_visibility_and_permissions(admin, source_body):
     assert admin.post("/api/software", json={"name": "<script>alert(1)</script>", "url": "https://example.com/?a=1&b=2"}).is_success
     assert admin.post("/api/software", json={"name": "Bad", "url": "javascript:alert(1)"}).status_code == 422
     assert admin.get("/api/overview").json()["software_total"] == 2
-    response = admin.get(private, headers=BROWSER)
+    response = admin.get(f"{private}?format=html", headers=BROWSER)
     assert "&lt;script&gt;alert(1)&lt;/script&gt;" in response.text
     assert f'{private}{relative}' in response.text
     admin.cookies.clear()
@@ -174,7 +175,7 @@ def test_edit_software_keeps_apk_and_updates_public_page(admin, source_body):
     assert admin.put("/api/software/9999", json=details).status_code == 404
     admin.cookies.clear()
     assert admin.put(apk, json=details).status_code == 401
-    page = admin.get(feed, headers=BROWSER).text
+    page = admin.get(f"{feed}?format=html", headers=BROWSER).text
     assert '<article data-kind="apk" data-platform="android" data-platforms="android">' in page
     assert '<article data-kind="link" data-platforms="">' in page
     assert '<h3>新名称</h3>' in page
@@ -197,7 +198,7 @@ def test_software_card_groups_uploaded_and_external_link_variants(admin, source_
     })
     assert external.status_code == 201, external.text
 
-    page = admin.get(feed, headers=BROWSER).text
+    page = admin.get(f"{feed}?format=html", headers=BROWSER).text
     assert page.count('<article data-kind=') == 1
     assert 'aria-label="Test 版本"' in page
     assert '>32 位版</option>' in page
@@ -222,7 +223,7 @@ def test_same_software_on_different_platforms_has_separate_cards(admin, source_b
     })
     assert android.status_code == windows.status_code == 201
 
-    page = admin.get(feed, headers=BROWSER).text
+    page = admin.get(f"{feed}?format=html", headers=BROWSER).text
     cards = [card for card in page.split('<article data-kind=') if 'Cross-platform app' in card]
     assert len(cards) == 2
     assert any('data-platform="android"' in card and 'Android edition' in card for card in cards)
@@ -254,7 +255,7 @@ def test_platform_packages_use_correct_download_and_icon(admin, source_body):
     add_package("msi", bytes.fromhex("D0CF11E0A1B11AE1") + bytes(100))
     link = admin.post("/api/software", json={"name": "Mac link", "url": "https://example.com/mac", "platform": "macos"})
     assert link.is_success
-    page = admin.get(feed, headers=BROWSER).text
+    page = admin.get(f"{feed}?format=html", headers=BROWSER).text
     assert '<button type="button" data-kind="link"' not in page
     assert 'href="https://example.com/mac" target="_blank" rel="noreferrer">下载</a>' in page
     assert f'href="{feed}/software/{mac_id}.dmg" rel="noreferrer">下载' in page
@@ -304,7 +305,7 @@ def test_custom_icon_for_link_and_package(admin, source_body, monkeypatch):
                 assert result.size == (256, 128)
                 assert result.getpixel((0, 0)) == Image.open(BytesIO(image.getvalue())).convert("RGBA").getpixel((0, 0))
             assert admin.get(icon_api).content == response.content
-            assert f'src="{icon_path}"' in admin.get(feed, headers=BROWSER).text
+            assert f'src="{icon_path}"' in admin.get(f"{feed}?format=html", headers=BROWSER).text
         assert admin.put(icon_api, content=b"<svg/>", headers=headers).status_code == 422
         assert admin.put(icon_api, content=bytes(2 * 1048576 + 1), headers=headers).status_code == 413
         assert admin.get(icon_path).content == response.content
@@ -314,7 +315,7 @@ def test_custom_icon_for_link_and_package(admin, source_body, monkeypatch):
             assert restored.content == auto_icon
         else:
             assert restored.status_code == 404
-            assert f'src="{icon_path}"' not in admin.get(feed, headers=BROWSER).text
+            assert f'src="{icon_path}"' not in admin.get(f"{feed}?format=html", headers=BROWSER).text
     admin.cookies.clear()
     assert admin.put(f"/api/software/{link_id}/icon", content=b"", headers=headers).status_code == 401
     assert admin.delete(f"/api/software/{link_id}/icon").status_code == 401
