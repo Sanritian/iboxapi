@@ -1,6 +1,7 @@
 const address = document.getElementById('address');
 const feedback = document.getElementById('feedback');
 const feed = new URL(location.pathname, location.origin);
+feed.protocol = 'http:';
 address.value = feed.href;
 address.addEventListener('click', () => address.select());
 const softwareList = document.querySelector('.software-list');

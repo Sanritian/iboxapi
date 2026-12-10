@@ -70,6 +70,15 @@ def test_public_page_uses_media_subscription_title_and_hides_live_count(admin, s
     assert '<div class="feed-publication-count"><span>软件数</span><strong>0</strong></div>' in response.text
 
 
+def test_public_page_subscription_address_uses_http(admin, source_body):
+    feed = publish(admin, source_body)
+    response = admin.get(f"{feed}?format=html", headers=BROWSER)
+    assert response.headers["content-type"].startswith("text/html")
+    script = admin.get("/static/subscription.js").text
+    assert "feed.protocol = 'http:';" in script
+    assert "address.value = feed.href;" in script
+
+
 def test_public_software_cards_use_local_icons_and_initials(admin, source_body):
     feed = publish(admin, source_body)
     for name, url in (
