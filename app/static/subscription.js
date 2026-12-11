@@ -2,6 +2,7 @@ const address = document.getElementById('address');
 const feedback = document.getElementById('feedback');
 const feed = new URL(location.pathname, location.origin);
 feed.protocol = 'http:';
+if (address.dataset.publicPort) feed.port = address.dataset.publicPort;
 address.value = feed.href;
 address.addEventListener('click', () => address.select());
 const softwareList = document.querySelector('.software-list');

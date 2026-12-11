@@ -129,6 +129,30 @@ def test_short_feed_is_opt_in_and_preserves_private_subscription(admin, source_b
     assert admin.get(private).json() == expected
 
 
+@pytest.mark.parametrize("port", ["", "8080"])
+def test_publication_port_for_copied_addresses(tmp_path, monkeypatch, port):
+    monkeypatch.setenv("TVBOX_PUBLIC_PORT", port)
+    headers = {"X-BoxAPI": "1"}
+    endpoint = "/api/publication/public-port"
+    with TestClient(create_app(str(tmp_path), PASSWORD), headers=headers) as client:
+        assert client.post(endpoint, json={"enabled": True}).status_code == 401
+        assert client.post("/auth/login", json={"password": PASSWORD}).is_success
+        assert client.post("/api/publication").is_success
+        assert client.post("/api/publication/short-address", json={"enabled": True}).is_success
+        publication = client.get("/api/publication").json()
+        assert publication["public_port"] == port
+        assert publication["available_public_port"] == (port or "8000")
+        for enabled, expected in ((True, port or "8000"), (False, "")):
+            assert client.post(endpoint, json={"enabled": enabled}).json()["public_port"] == expected
+            assert client.get("/api/publication").json()["public_port"] == expected
+            for path in ("/", publication["path"]):
+                assert f'data-public-port="{expected}"' in client.get(path, params={"format": "html"}).text
+                assert client.get(path).headers["content-type"] == "application/json"
+    with TestClient(create_app(str(tmp_path), PASSWORD), headers=headers) as client:
+        assert client.post("/auth/login", json={"password": PASSWORD}).is_success
+        assert client.get("/api/publication").json()["public_port"] == ""
+
+
 def test_admin_credentials_change_and_survive_restart(tmp_path):
     endpoint = "/api/account"
     updated = {"username": "新管理员", "current_password": PASSWORD, "password": "new-admin-password"}

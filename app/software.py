@@ -162,7 +162,7 @@ def extract_apk_icon(path):
         return None
 
 
-def subscription_page(database, version, config, feed_path, apk_directory):
+def subscription_page(database, version, config, feed_path, apk_directory, public_port):
     cards = []
     software_items = list_software(database, apk_directory)
     software_groups = group_software(software_items)
@@ -213,6 +213,7 @@ def subscription_page(database, version, config, feed_path, apk_directory):
                      f'<a class="secondary software-download" href="{escape(first_variant["link"])}"{link_target} rel="noreferrer">{first_variant["label"]}</a></article>')
     template = Path(__file__).with_name("subscription.html").read_text(encoding="utf-8")
     template = (template.replace("__VERSION__", str(version["id"]))
+                .replace("__PUBLIC_PORT__", escape(public_port))
                 .replace("__SITES__", str(len(config.get("sites") or [])))
                 .replace("__SOFTWARE_COUNT__", str(len(software_groups))))
     return HTMLResponse(template.replace("__SOFTWARE__", "".join(cards) or '<p class="library-empty">暂时没有可下载的软件。</p>'))

@@ -65,6 +65,7 @@ class Store:
             connection.execute("INSERT OR IGNORE INTO settings VALUES ('token', ?)", (secrets.token_urlsafe(32),))
             connection.execute("INSERT OR IGNORE INTO settings VALUES ('active_publication', '0')")
             connection.execute("INSERT OR IGNORE INTO settings VALUES ('short_feed', '0')")
+            connection.execute("INSERT OR IGNORE INTO settings VALUES ('include_public_port', '')")
             connection.execute("INSERT OR IGNORE INTO settings VALUES ('admin_credentials', '')")
             connection.execute("INSERT OR IGNORE INTO settings VALUES ('tvbox_globals', ?)", ('{"parses":[],"flags":[]}',))
             self.migrate_live_sources(connection)

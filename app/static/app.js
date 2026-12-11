@@ -99,6 +99,7 @@ function safeHost(url) {
 function httpUrl(path) {
   const url = new URL(path, location.origin);
   url.protocol = 'http:';
+  if (state.publication.public_port) url.port = state.publication.public_port;
   return url.href;
 }
 
@@ -120,6 +121,10 @@ async function refreshMeta() {
   element('known-groups').innerHTML = overview.groups.map((group) => `<option value="${escapeHtml(group)}"></option>`).join('');
   element('feed-url').value = httpUrl(publication.path);
   element('short-feed-url').value = httpUrl('/');
+  element('public-port-number').textContent = `:${publication.available_public_port}`;
+  const portToggle = element('toggle-public-port');
+  portToggle.setAttribute('aria-checked', String(Boolean(publication.public_port)));
+  portToggle.textContent = publication.public_port ? '已开启' : '已关闭';
   element('show-subscription').hidden = !publication.active;
   element('show-subscription').href = `${publication.short_enabled ? '/' : publication.path}?format=html`;
   element('short-url-label').hidden = !publication.short_enabled;
@@ -494,6 +499,12 @@ async function action(name, id, button) {
     await post('/api/publication/short-address', { enabled });
     if (enabled && location.pathname === '/') history.replaceState(null, '', '/admin');
     await refreshMeta(); notify(enabled ? '短地址已开启，私密地址仍可使用' : '短地址已关闭');
+  }
+  if (name === 'toggle-public-port') {
+    const enabled = !state.publication.public_port;
+    await post('/api/publication/public-port', { enabled });
+    await refreshMeta();
+    notify(enabled ? '复制订阅地址时会加上指定端口' : '复制订阅地址时沿用浏览器端口');
   }
   if (name === 'copy-short-feed') {
     if (!state.publication.active) { notify('请先发布一次配置，再复制短地址'); return; }

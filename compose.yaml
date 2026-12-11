@@ -6,6 +6,7 @@ services:
     environment:
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
       COOKIE_SECURE: ${COOKIE_SECURE:-false}
+      TVBOX_PUBLIC_PORT: ${TVBOX_PUBLIC_PORT:-}
       DATA_DIR: /data
     volumes:
       - boxapi_data:/data

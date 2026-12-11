@@ -714,6 +714,14 @@ tbody tr:last-child td {
 .subscription-panel h2 {
   margin-bottom:8px;
 }
+#public-port-number {
+  color:var(--accent);
+  white-space:nowrap;
+}
+#toggle-public-port[aria-checked="true"] {
+  border-color:var(--accent);
+  color:var(--accent);
+}
 .subscription-panel p {
   font-size:12px;
   color:var(--muted);

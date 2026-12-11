@@ -107,5 +107,5 @@ class AccountInput(LoginInput):
     password: str | None = Field(default=None, min_length=12, max_length=1024)
 
 
-class ShortFeedInput(StrictModel):
+class ToggleInput(StrictModel):
     enabled: bool

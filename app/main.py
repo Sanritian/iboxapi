@@ -18,7 +18,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
 
 from app.adapters import ADAPTERS
-from app.models import AccountInput, BatchDeleteInput, BatchInput, ImportInput, LiveSourceInput, LiveSourceUpdate, LoginInput, ShortFeedInput, SourceInput, SubscriptionInput, SubscriptionLinkInput
+from app.models import AccountInput, BatchDeleteInput, BatchInput, ImportInput, LiveSourceInput, LiveSourceUpdate, LoginInput, SourceInput, SubscriptionInput, SubscriptionLinkInput, ToggleInput
 from app.network import detection_error
 from app import subscription_sync as sync
 from app.models import SubscriptionSyncInput
@@ -38,6 +38,9 @@ def password_hash(password, salt):
 
 def create_app(data_dir: str | None = None, admin_password: str | None = None):
     directory = Path(data_dir or os.environ.get("DATA_DIR", "data"))
+    public_port = os.environ.get("TVBOX_PUBLIC_PORT", "").strip()
+    if public_port and (not re.fullmatch(r"[0-9]{1,5}", public_port) or not 1 <= int(public_port) <= 65535):
+        raise ValueError("TVBOX_PUBLIC_PORT must be empty or a port from 1 to 65535")
     secure_cookie = os.environ.get("COOKIE_SECURE", "false").lower() == "true"
 
     @asynccontextmanager
@@ -599,6 +602,12 @@ def create_app(data_dir: str | None = None, admin_password: str | None = None):
             lives = [{"entry": source["entry"], "enabled": source["enabled"]} for source in Store.live_sources(connection)]
         return JSONResponse({"version": 3, "sources": sources, "live_sources": lives, "tvbox": globals_}, headers={"Content-Disposition": 'attachment; filename="iBoxAPI-sources.json"'})
 
+    def subscription_port(database):
+        setting = database.setting("include_public_port")
+        if setting == "":
+            return public_port
+        return (public_port or "8000") if setting == "1" else ""
+
     @api.get("/publication")
     def publication(request: Request):
         database = store(request)
@@ -608,15 +617,22 @@ def create_app(data_dir: str | None = None, admin_password: str | None = None):
                 config = json.loads(row["body"])
                 lives = config.get("lives")
                 versions.append({"id": row["id"], "created_at": row["created_at"], "count": len(config["sites"]), "live_count": len(lives) if isinstance(lives, list) else 0})
-        return {"active": int(database.setting("active_publication")), "path": f"/tvbox/{database.setting('token')}.json", "short_enabled": database.setting("short_feed") == "1", "versions": versions}
+        return {"active": int(database.setting("active_publication")), "path": f"/tvbox/{database.setting('token')}.json", "short_enabled": database.setting("short_feed") == "1", "versions": versions, "public_port": subscription_port(database), "available_public_port": public_port or "8000"}
 
     @api.post("/publication/short-address")
-    def short_address(body: ShortFeedInput, request: Request):
+    def short_address(body: ToggleInput, request: Request):
         database = store(request)
         with database.connect() as connection:
             connection.execute("UPDATE settings SET value=? WHERE key='short_feed'", (str(int(body.enabled)),))
             database.event(connection, "开启公开短地址" if body.enabled else "关闭公开短地址", "私密订阅地址不变")
         return {"enabled": body.enabled}
+
+    @api.post("/publication/public-port")
+    def set_public_port(body: ToggleInput, request: Request):
+        database = store(request)
+        with database.connect() as connection:
+            connection.execute("UPDATE settings SET value=? WHERE key='include_public_port'", (str(int(body.enabled)),))
+        return {"public_port": subscription_port(database)}
 
     @api.post("/publication")
     def publish(request: Request):
@@ -681,7 +697,7 @@ def create_app(data_dir: str | None = None, admin_password: str | None = None):
         if request.query_params.get("format") == "html" or (
             request.query_params.get("format") != "json" and browser_navigation
         ):
-            response = subscription_page(database, row, config, feed_path, directory / "apk")
+            response = subscription_page(database, row, config, feed_path, directory / "apk", subscription_port(database))
         else:
             response = JSONResponse(config)
         response.headers["Vary"] = "Accept, Sec-Fetch-Mode, User-Agent"

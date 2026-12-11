@@ -72,6 +72,10 @@
           <div class="notice live-note"><strong>IPTV 和影视共用一个订阅地址</strong><p>重新发布后，电视刷新订阅才能看到变化。部分 Box 版本只读第一份 IPTV 清单，或优先使用电视设置里的直播地址。</p><button class="text-button" data-view="publication">前往配置发布 →</button></div>
         </section>
         <section id="publication-view" class="view" hidden>
+          <div class="panel subscription-panel">
+            <div><span class="eyebrow">TVBOX · 复制设置</span><h2>订阅地址带端口 <code id="public-port-number">:8000</code></h2><p>同时适用于首页、私密订阅和短地址。关闭时沿用浏览器地址的端口。</p></div>
+            <div class="subscription-actions"><button class="secondary" type="button" id="toggle-public-port" data-action="toggle-public-port" role="switch" aria-label="订阅地址带端口" aria-checked="false">已关闭</button></div>
+          </div>
           <div class="panel subscription-panel"><div><span class="eyebrow">PRIVATE · 带令牌</span><h2>私密订阅地址</h2><p>复制的地址使用 HTTP 以兼容旧版电视软件；令牌会以明文传输，请勿在不可信网络使用或公开分享。</p></div><div class="subscription-actions"><button class="primary" data-action="copy-feed">复制订阅地址</button><button class="secondary danger" data-action="rotate">重置地址</button></div><label class="subscription-url">订阅地址（点击显示）<input id="feed-url" type="password" readonly autocomplete="off" aria-label="订阅地址"></label></div>
           <div class="panel subscription-panel short-panel"><div><span class="eyebrow">PUBLIC · 无需令牌</span><h2>根地址订阅</h2><p id="short-feed-status" aria-live="polite">默认关闭。开启后，任何能访问服务的人都能读取已发布的订阅。复制的地址使用 HTTP。后台入口为 <a href="/admin">/admin</a>。</p></div><div class="subscription-actions"><button class="secondary" id="toggle-short-feed" data-action="toggle-short-feed">启用短地址</button><button class="primary" id="copy-short-feed" data-action="copy-short-feed" hidden>复制短地址</button></div><label class="subscription-url" id="short-url-label" hidden>短地址<input id="short-feed-url" readonly aria-label="短地址"></label></div>
           <p><a id="show-subscription" href="/" target="_blank" rel="noreferrer" hidden>打开订阅展示页 ↗</a></p>
