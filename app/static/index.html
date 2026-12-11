@@ -83,6 +83,11 @@
         </section>
         <section id="software-view" class="view" hidden>
           <div class="panel collection-toolbar"><div><span class="eyebrow">APP DIRECTORY</span><h2>管理公开的软件资源</h2><p>下载链接和 APK 会立即显示在订阅展示页，无需重新发布。</p></div><span class="collection-mark" aria-hidden="true">↓</span></div>
+          <form id="lanzou-settings" class="panel subscription-panel">
+            <div><h2>蓝奏云下载解析</h2><p>设置后，访客点击下载会直接打开解析后的下载地址。清空后保存可关闭。</p></div>
+            <div class="subscription-actions"><button class="primary" type="submit" disabled>保存接口</button></div>
+            <label class="subscription-url">解析接口地址<input name="endpoint" type="url" maxlength="2048" placeholder="http://127.0.0.1:8001/" autocomplete="off"></label>
+          </form>
           <div class="panel table-scroll"><table><thead><tr><th>软件</th><th>提供方式</th><th>操作</th></tr></thead><tbody id="software-rows"></tbody></table><p id="software-empty" class="empty">还没有电视软件，请先添加下载链接或上传 APK。</p></div>
         </section>
         <section id="account-view" class="view" hidden>
@@ -101,7 +106,7 @@
     <label>使用说明（可选）<input name="description" maxlength="300"></label>
     <label>提供方式<select name="kind"><option value="link">官方下载链接</option><option value="package">上传安装包</option></select></label>
     <label id="software-platform-label">平台<select name="platform"><option value="">未指定</option><option value="android">Android</option><option value="ios">iOS</option><option value="macos">macOS</option><option value="windows">Windows</option><option value="linux">Linux</option></select></label>
-    <label id="software-url-label">HTTPS 下载链接<input name="url" type="url" maxlength="2048" required></label>
+    <label id="software-url-label">HTTPS 下载链接<input name="url" type="text" inputmode="url" maxlength="2048" placeholder="蓝奏云可粘贴：链接 密码:abcd" required></label>
     <label id="software-package-label" hidden>安装包（按扩展名识别平台，最多 128 MiB）<input name="package_file" type="file" accept=".apk,.ipa,.dmg,.pkg,.zip,.exe,.msi,.deb,.rpm,.appimage"></label>
     <label>自定义图标（可选）<input name="icon_file" type="file" accept="image/png,image/jpeg,image/webp" aria-describedby="software-icon-hint"><small id="software-icon-hint" class="muted">PNG、JPG、WebP，最多 2 MiB。</small></label>
     <footer class="dialog-footer"><button type="button" class="secondary" data-close>取消</button><button type="submit" class="primary">添加软件</button></footer>
@@ -120,7 +125,7 @@
     <label>软件名称<input name="name" required maxlength="100"></label>
     <label>版本名称（可选）<input name="variant" maxlength="80" placeholder="例如：64 位通用版"></label>
     <label>软件说明<textarea name="description" rows="3" maxlength="300"></textarea></label>
-    <label id="software-edit-url">HTTPS 下载地址<input name="url" type="url" maxlength="2048"></label>
+    <label id="software-edit-url">HTTPS 下载地址<input name="url" type="text" inputmode="url" maxlength="2048" placeholder="蓝奏云可粘贴：链接 密码:abcd"></label>
     <label id="software-edit-platform">平台<select name="platform"><option value="">未指定</option><option value="android">Android</option><option value="ios">iOS</option><option value="macos">macOS</option><option value="windows">Windows</option><option value="linux">Linux</option></select></label>
     <p id="software-edit-apk" class="muted" hidden>只更新软件资料，保留已上传的安装包和下载地址。</p>
     <label>自定义图标（可选）<input name="icon_file" type="file" accept="image/png,image/jpeg,image/webp" aria-describedby="software-edit-icon-hint"><small id="software-edit-icon-hint" class="muted">PNG、JPG、WebP，最多 2 MiB。选择新图片可替换图标。</small></label>

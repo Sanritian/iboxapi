@@ -51,7 +51,8 @@ class Store:
                     description TEXT NOT NULL, url TEXT NOT NULL,
                     apk_key TEXT, size INTEGER NOT NULL DEFAULT 0,
                     platform TEXT NOT NULL DEFAULT '', custom_icon BLOB,
-                    package_filename TEXT NOT NULL DEFAULT '', variant TEXT NOT NULL DEFAULT ''
+                    package_filename TEXT NOT NULL DEFAULT '', variant TEXT NOT NULL DEFAULT '',
+                    share_password TEXT NOT NULL DEFAULT ''
                 );
                 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS sessions (token TEXT PRIMARY KEY, expires REAL NOT NULL);
@@ -66,6 +67,7 @@ class Store:
             connection.execute("INSERT OR IGNORE INTO settings VALUES ('active_publication', '0')")
             connection.execute("INSERT OR IGNORE INTO settings VALUES ('short_feed', '0')")
             connection.execute("INSERT OR IGNORE INTO settings VALUES ('include_public_port', '')")
+            connection.execute("INSERT OR IGNORE INTO settings VALUES ('lanzou_resolver', '')")
             connection.execute("INSERT OR IGNORE INTO settings VALUES ('admin_credentials', '')")
             connection.execute("INSERT OR IGNORE INTO settings VALUES ('tvbox_globals', ?)", ('{"parses":[],"flags":[]}',))
             self.migrate_live_sources(connection)
@@ -78,6 +80,8 @@ class Store:
                 connection.execute("ALTER TABLE tv_apps ADD COLUMN package_filename TEXT NOT NULL DEFAULT ''")
             if 'variant' not in software_columns:
                 connection.execute("ALTER TABLE tv_apps ADD COLUMN variant TEXT NOT NULL DEFAULT ''")
+            if 'share_password' not in software_columns:
+                connection.execute("ALTER TABLE tv_apps ADD COLUMN share_password TEXT NOT NULL DEFAULT ''")
             self.remove_legacy_catalog(connection)
             self.remove_legacy_automation(connection)
             self.remove_grouped_live_publications(connection)

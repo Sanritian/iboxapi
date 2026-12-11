@@ -1,0 +1,4 @@
+services:
+  lanzouapi:
+    build: ../LZAPI
+    restart: unless-stopped

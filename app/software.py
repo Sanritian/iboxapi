@@ -1,5 +1,6 @@
 import asyncio
 import hmac
+import re
 import tempfile
 import uuid
 from html import escape
@@ -9,15 +10,20 @@ from urllib.parse import urlsplit
 from zipfile import BadZipFile, ZipFile
 
 from fastapi import HTTPException, Request
-from fastapi.responses import FileResponse, HTMLResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Response
 from pydantic import BaseModel, Field
 
+from app.lanzou import is_lanzou_share, parse_address, resolve_share
 from app.package_icons import PACKAGE_TYPES, PLATFORMS, extract_package_icon, package_matches
 
 MAX_APK = 128 * 1024 * 1024
 APK_TYPE = "application/vnd.android.package-archive"
 MAX_ICON = 8 * 1024 * 1024
 MAX_CUSTOM_ICON = 2 * 1024 * 1024
+
+
+class LanzouSettings(BaseModel):
+    endpoint: str = Field(max_length=2048)
 
 
 def normalize_custom_icon(data):
@@ -88,6 +94,14 @@ def download_url(value):
     if not valid or any(character.isspace() or ord(character) < 32 or character == "\\" for character in url):
         raise HTTPException(422, "请输入有效的 HTTPS 下载地址")
     return url
+
+
+def download_share(value):
+    text = value.strip()
+    match = re.fullmatch(r"(\S+)\s+(?:分享密码|访问密码|提取码|访问码|密码)\s*[:：]\s*([A-Za-z0-9]{1,32})", text)
+    if match and is_lanzou_share(match[1]):
+        return match[1], match[2]
+    return download_url(text), None
 
 
 def list_software(database, apk_directory):
@@ -164,6 +178,7 @@ def extract_apk_icon(path):
 
 def subscription_page(database, version, config, feed_path, apk_directory, public_port):
     cards = []
+    resolver_enabled = bool(database.setting("lanzou_resolver"))
     software_items = list_software(database, apk_directory)
     software_groups = group_software(software_items)
     for group in software_groups:
@@ -172,7 +187,9 @@ def subscription_page(database, version, config, feed_path, apk_directory, publi
         variants = []
         for index, item in enumerate(group, start=1):
             extension = item["extension"]
-            link = item["url"] or f'{feed_path.rstrip("/")}/software/{item["id"]}.{extension}'
+            resolved = resolver_enabled and is_lanzou_share(item["url"])
+            link = (f'{feed_path.rstrip("/")}/software/{item["id"]}.link' if resolved else
+                    item["url"] or f'{feed_path.rstrip("/")}/software/{item["id"]}.{extension}')
             label = f'下载 · {item["size"] / 1024 / 1024:.1f} MB' if item["size"] else "下载"
             variant = item["variant"] or (Path(item["package_filename"]).stem if len(group) > 1 and item["package_filename"] else f"版本 {index}" if len(group) > 1 else "")
             icon = f'{feed_path.rstrip("/")}/software/{item["id"]}.icon' if item["has_icon"] else None
@@ -180,7 +197,7 @@ def subscription_page(database, version, config, feed_path, apk_directory, publi
                 preset = software_icon(name, item["url"])
                 icon = f"/static/software-icons/{preset}.png" if preset else None
             variants.append({"item": item, "link": link, "label": label, "variant": variant, "icon": icon,
-                             "kind": extension or "link", "target": bool(item["url"])})
+                             "kind": extension or "link", "target": bool(item["url"]) and not resolved})
         platforms = list(dict.fromkeys(entry["item"]["platform"] for entry in variants if entry["item"]["platform"]))
         initial = next((character.upper() for character in name if character.isalnum()), "↓")
         first_variant = variants[0]
@@ -222,6 +239,20 @@ def subscription_page(database, version, config, feed_path, apk_directory, publi
 def register_software(application, api, directory, store):
     apk_directory = directory / "apk"
     upload_lock = asyncio.Lock()
+
+    @api.get("/software/settings/lanzou")
+    def get_lanzou_settings(request: Request):
+        return {"endpoint": store(request).setting("lanzou_resolver")}
+
+    @api.put("/software/settings/lanzou")
+    def save_lanzou_settings(request: Request, body: LanzouSettings):
+        endpoint = body.endpoint.strip()
+        address = parse_address(endpoint)
+        if endpoint and (not address or address.scheme not in ("http", "https") or "?" in endpoint or "#" in endpoint):
+            raise HTTPException(422, "请输入 HTTP 或 HTTPS 接口地址，不要附带参数或片段")
+        with store(request).connect() as connection:
+            connection.execute("UPDATE settings SET value=? WHERE key='lanzou_resolver'", (endpoint,))
+        return {"endpoint": endpoint}
 
     def get_software(database, app_id):
         with database.connect() as connection:
@@ -298,10 +329,10 @@ def register_software(application, api, directory, store):
     @api.post("/software", status_code=201)
     def add_link(body: SoftwareInput, request: Request):
         name, description, variant = metadata(body.name, body.description, body.variant)
-        url = download_url(body.url)
+        url, password = download_share(body.url)
         database = store(request)
         with database.connect() as connection:
-            cursor = connection.execute("INSERT INTO tv_apps(name, description, url, platform, variant) VALUES (?, ?, ?, ?, ?)", (name, description, url, link_platform(body.platform), variant))
+            cursor = connection.execute("INSERT INTO tv_apps(name, description, url, platform, variant, share_password) VALUES (?, ?, ?, ?, ?, ?)", (name, description, url, link_platform(body.platform), variant, password or ""))
             database.event(connection, "添加电视软件", name)
         return {"id": cursor.lastrowid}
 
@@ -312,10 +343,12 @@ def register_software(application, api, directory, store):
         row = get_software(database, app_id)
         if row["apk_key"] and body.url is not None:
             raise HTTPException(422, "已上传的安装包不支持更改下载链接")
-        url = row["url"] if body.url is None else download_url(body.url)
+        url, password = (row["url"], None) if body.url is None else download_share(body.url)
+        if password is None:
+            password = row["share_password"] if url == row["url"] else ""
         platform = row["platform"] if row["apk_key"] or body.platform is None else link_platform(body.platform)
         with database.connect() as connection:
-            cursor = connection.execute("UPDATE tv_apps SET name=?, description=?, variant=?, url=?, platform=? WHERE id=?", (name, description, variant, url, platform, app_id))
+            cursor = connection.execute("UPDATE tv_apps SET name=?, description=?, variant=?, url=?, platform=?, share_password=? WHERE id=?", (name, description, variant, url, platform, password, app_id))
             if not cursor.rowcount:
                 raise HTTPException(404, "软件不存在")
             database.event(connection, "编辑电视软件", name)
@@ -424,6 +457,29 @@ def register_software(application, api, directory, store):
         suffix = "AppImage" if extension == "appimage" else extension
         filename = row["package_filename"] or f"iBoxAPI-{app_id}.{suffix}"
         return FileResponse(get_package(row), media_type=APK_TYPE if extension == "apk" else "application/octet-stream", filename=filename)
+
+    async def resolve_download(app_id, database):
+        if database.setting("active_publication") == "0":
+            raise HTTPException(404, "尚未发布配置")
+        row = get_software(database, app_id)
+        endpoint = database.setting("lanzou_resolver")
+        if not endpoint or not is_lanzou_share(row["url"]):
+            raise HTTPException(404, "下载不存在")
+        return RedirectResponse(await resolve_share(endpoint, row["url"], row["share_password"]), status_code=302)
+
+    @application.get("/software/{app_id}.link")
+    async def public_resolved_download(app_id: int, request: Request):
+        database = store(request)
+        if database.setting("short_feed") != "1":
+            raise HTTPException(404, "下载不存在")
+        return await resolve_download(app_id, database)
+
+    @application.get("/tvbox/{token}.json/software/{app_id}.link")
+    async def token_resolved_download(token: str, app_id: int, request: Request):
+        database = store(request)
+        if not hmac.compare_digest(token.encode(), database.setting("token").encode()):
+            raise HTTPException(404, "下载不存在")
+        return await resolve_download(app_id, database)
 
     @application.get("/software/{app_id}.{extension}")
     def public_download(app_id: int, extension: str, request: Request):

@@ -213,7 +213,7 @@ async function switchView(view) {
   if (view === 'sources') await loadSources();
   if (view === 'live') await loadLiveSources();
   if (view === 'links') await loadSubscriptionLinks();
-  if (view === 'software') await loadSoftware();
+  if (view === 'software') await Promise.all([loadSoftware(), loadLanzouSettings()]);
 }
 
 async function loadSubscriptionLinks() {
@@ -781,6 +781,26 @@ function updateSoftwareForm() {
   softwareForm.elements.package_file.required = upload;
 }
 const softwarePlatforms = { android: 'Android', ios: 'iOS', macos: 'macOS', windows: 'Windows', linux: 'Linux' };
+const lanzouSettings = element('lanzou-settings');
+const lanzouSave = lanzouSettings.querySelector('button');
+
+async function loadLanzouSettings() {
+  const settings = await api('/api/software/settings/lanzou');
+  lanzouSettings.elements.endpoint.value = settings.endpoint;
+  lanzouSave.disabled = false;
+}
+
+lanzouSettings.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  await softwareAction(lanzouSave, async () => {
+    const result = await api('/api/software/settings/lanzou', {
+      method: 'PUT', body: JSON.stringify({ endpoint: lanzouSettings.elements.endpoint.value }),
+    });
+    lanzouSettings.elements.endpoint.value = result.endpoint;
+    notify(result.endpoint ? '蓝奏云解析接口已保存' : '蓝奏云解析已关闭');
+  });
+});
+
 async function loadSoftware() {
   const result = await api('/api/software');
   softwareItems = result.items;

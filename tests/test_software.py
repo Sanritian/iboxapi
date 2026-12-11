@@ -3,6 +3,9 @@ import random
 from io import BytesIO
 from zipfile import ZipFile
 
+import pytest
+
+from app.lanzou import is_lanzou_share
 from app.software import APK_TYPE, MAX_CUSTOM_ICON, safe_package_filename
 from tests.conftest import PASSWORD
 
@@ -14,6 +17,69 @@ def publish(admin, source_body):
     assert admin.post("/api/sources", json=source_body).is_success
     assert admin.post("/api/publication").is_success
     return admin.get("/api/publication").json()["path"]
+
+
+@pytest.mark.parametrize("url, expected", [
+    ("https://example.lanzouq.com/a?x=1&y=2", True),
+    ("https://lanzouq.com.example.org/a", False),
+    ("https://lanzouq.com:444/a", False),
+    ("https://example.org/a", False),
+])
+def test_lanzou_share_detection(url, expected):
+    assert is_lanzou_share(url) is expected
+
+
+@pytest.mark.parametrize("password", ["", "aB08"])
+def test_lanzou_download_resolution(client, admin, source_body, monkeypatch, password):
+    settings = "/api/software/settings/lanzou"
+    endpoint = "http://lanzouapi/"
+    share = "https://example.lanzouq.com/abc?first=1&second=2"
+    ordinary = "https://example.com/app.apk"
+    direct = "https://cdn.example.com/app.apk?sig=a%2Bb"
+    calls = []
+
+    async def resolve(configured_endpoint, saved_share, saved_password):
+        calls.append((configured_endpoint, saved_share, saved_password))
+        return direct
+
+    monkeypatch.setattr("app.software.resolve_share", resolve)
+    private = publish(admin, source_body)
+    entered_share = f"{share} 密码:{password}" if password else share
+    response = admin.post("/api/software", json={"name": "蓝奏下载", "url": entered_share})
+    assert response.status_code == 201, response.text
+    item = response.json()["id"]
+    assert admin.put(f"/api/software/{item}", json={"name": "蓝奏下载", "url": share}).is_success
+    item_data = admin.get("/api/software").json()["items"][0]
+    assert item_data["url"] == share and "share_password" not in item_data
+    admin.post("/api/software", json={"name": "普通下载", "url": ordinary}).raise_for_status()
+    assert share.replace("&", "&amp;") in admin.get(f"{private}?format=html").text
+    assert admin.put(settings, json={"endpoint": endpoint + "?url="}).status_code == 422
+    assert admin.put(settings, json={"endpoint": endpoint}).json() == {"endpoint": endpoint}
+
+    private_link = f"{private}/software/{item}.link"
+    public_link = f"/software/{item}.link"
+    page = admin.get(f"{private}?format=html").text
+    assert private_link in page and ordinary in page and endpoint not in page
+    if password:
+        assert password not in page
+    assert not calls
+    assert admin.get(public_link, follow_redirects=False).status_code == 404
+    assert admin.get(f"/tvbox/invalid.json/software/{item}.link", follow_redirects=False).status_code == 404
+    assert not calls
+
+    assert admin.post("/api/publication/short-address", json={"enabled": True}).is_success
+    for link in (private_link, public_link):
+        response = admin.get(link, follow_redirects=False)
+        assert response.status_code == 302
+        assert response.headers["location"] == direct
+        assert response.headers["cache-control"] == "no-store"
+    assert calls == [(endpoint, share, password), (endpoint, share, password)]
+
+    assert admin.put(settings, json={"endpoint": ""}).is_success
+    assert admin.get(private_link, follow_redirects=False).status_code == 404
+    client.cookies.clear()
+    assert client.get(settings).status_code == 401
+    assert client.put(settings, json={"endpoint": endpoint}).status_code == 401
 
 
 def upload(client):
