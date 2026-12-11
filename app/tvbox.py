@@ -133,6 +133,14 @@ def site_plugin_package(site):
     return package.strip() if isinstance(package, str) else ""
 
 
+def shared_spider_package(sites):
+    packages = {
+        site_plugin_package(site) for site in sites
+        if site.get("type") == 3 and str(site.get("api", "")).startswith("csp_")
+    }
+    return next(iter(packages)) if len(packages) == 1 else ""
+
+
 def import_source(entry, index, single_feed, spider=None):
     if not isinstance(entry, dict):
         raise ValueError("源必须是对象")

@@ -25,7 +25,7 @@ from app.models import SubscriptionSyncInput
 from app.storage import Store
 from app.subscriptions import monitor_links, read_subscription
 from app.software import list_software, register_software, subscription_page
-from app.tvbox import config_parts, edit_source_record, import_live_source, import_source, live_identity, published_site, relative_references, site_plugin_package, split_live_sources
+from app.tvbox import config_parts, edit_source_record, import_live_source, import_source, live_identity, published_site, relative_references, shared_spider_package, site_plugin_package, split_live_sources
 
 
 STATIC = Path(__file__).parent / "static"
@@ -642,6 +642,10 @@ def create_app(data_dir: str | None = None, admin_password: str | None = None):
             sources = [json.loads(row[0]) for row in connection.execute("SELECT body FROM sources WHERE json_extract(body, '$.enabled')=1 ORDER BY json_extract(body, '$.order'), id")]
             config = json.loads(connection.execute("SELECT value FROM settings WHERE key='tvbox_globals'").fetchone()[0])
             config["sites"] = [published_site(source) for source in sources]
+            if not config.get("spider"):
+                package = shared_spider_package(config["sites"])
+                if package:
+                    config["spider"] = package
             lives = [json.loads(row[0]) for row in connection.execute("SELECT body FROM live_sources WHERE enabled=1 ORDER BY id")]
             if lives:
                 config["lives"] = lives

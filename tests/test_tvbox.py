@@ -182,6 +182,25 @@ def test_mix_plugin_packages_without_replacing_globals(admin):
     assert admin.get(path).json() == feed
 
 
+@pytest.mark.parametrize('other_package', ['same', 'different', 'missing'])
+def test_publish_plugin_sources_without_global_config(admin, other_package):
+    package = 'https://example.com/shared.jar;md5;abc'
+    plugin = {'name': 'Plugin', 'type': 3, 'api': 'csp_Test'}
+    second = {**plugin, 'key': 'second'}
+    if other_package != 'missing':
+        second['jar'] = package if other_package == 'same' else 'https://example.com/other.jar'
+    config = {'sites': [{**plugin, 'key': 'first', 'jar': package}, second]}
+    assert admin.post('/api/import', json={'config': config, 'apply': True, 'include_globals': False}).is_success
+    assert admin.post('/api/publication').is_success
+    publication = admin.get('/api/publication').json()
+    feed = admin.get(publication['path']).json()
+    assert feed.get('spider') == (package if other_package == 'same' else None)
+    assert feed['sites'] == config['sites']
+    assert 'spider' not in admin.get('/api/export').json()['tvbox']
+    assert admin.post('/api/publication/short-address', json={'enabled': True}).is_success
+    assert admin.get('/').json() == feed
+
+
 def test_relative_packages_use_final_subscription_url(admin, monkeypatch):
     async def fetch(url):
         return (b'{"spider":"../main.jar;md5;abc","sites":[{"key":"one","name":"One","type":3,"api":"csp_One","jar":"./extra.jar;md5;def"}]}',
