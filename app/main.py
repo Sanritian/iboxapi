@@ -25,7 +25,7 @@ from app.models import SubscriptionSyncInput
 from app.storage import Store
 from app.subscriptions import monitor_links, read_subscription
 from app.software import list_software, register_software, subscription_page
-from app.tvbox import config_parts, edit_source_record, import_live_source, import_source, live_identity, published_site, relative_references, shared_spider_package, site_plugin_package, split_live_sources
+from app.tvbox import config_parts, edit_source_record, import_live_source, import_source, live_identity, preserve_source_name, published_site, relative_references, shared_spider_package, site_plugin_package, split_live_sources
 
 
 STATIC = Path(__file__).parent / "static"
@@ -433,7 +433,8 @@ def create_app(data_dir: str | None = None, admin_password: str | None = None):
         with database.connect() as connection:
             if body.apply:
                 connection.execute("BEGIN IMMEDIATE")
-            existing = {row[0] for row in connection.execute("SELECT key FROM sources")}
+            existing_rows = {row["key"]: row["body"] for row in connection.execute("SELECT key, body FROM sources")}
+            existing = set(existing_rows)
             updated = sum(source["key"] in existing for _, source in validated)
             existing_live = {}
             if live_validated:
@@ -458,6 +459,9 @@ def create_app(data_dir: str | None = None, admin_password: str | None = None):
                             kind: [key for key in keys if upstream[kind].get(key) is not None] for kind, keys in selected_keys.items()})
                 for _, source in validated:
                     key = source['key']
+                    original_body = existing_rows.get(key)
+                    if original_body is not None:
+                        source = preserve_source_name(source, json.loads(original_body).get('name'))
                     local_id = connection.execute("INSERT INTO sources(key, body) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET body=excluded.body, updated_at=CURRENT_TIMESTAMP, health='未检测' RETURNING id", (key, json.dumps(source, ensure_ascii=False))).fetchone()[0]
                     fields = upstream['vod'].get(key) if upstream else None
                     if fields is not None:
@@ -499,7 +503,7 @@ def create_app(data_dir: str | None = None, admin_password: str | None = None):
                 for index, entry, enabled, original in live_rows
             ],
             "relative_paths": relative_references(body.config),
-            "note": "同标识的源会覆盖，其他源会保留。只更新草稿，不会自动发布。",
+            "note": "同标识的源会更新内容并保留现有名称，其他源会保留。只更新草稿，不会自动发布。",
         }
 
     @api.get("/subscription-links")

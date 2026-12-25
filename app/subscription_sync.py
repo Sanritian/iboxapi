@@ -221,6 +221,8 @@ def merge_draft(kind, original, fields, remote):
     merged = dict(published_site(original)) if vod else original.copy()
     for field in fields:
         name = field['field']
+        if vod and name == 'name':
+            continue
         if name in remote:
             merged[name] = int(remote[name]) if vod and name == 'searchable' else remote[name]
         else:

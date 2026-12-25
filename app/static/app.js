@@ -673,14 +673,14 @@ onSubmit('import-form', async () => {
   state.importConfig = config;
   importToken = token ?? null;
   importItems = result.items;
-  importSelected = new Set(state.view === 'live' ? [] : importItems.map((item) => item.index));
-  importLiveSelected = new Set(result.live_items.map((item) => item.index));
+  importSelected = new Set();
+  importLiveSelected = new Set();
   const fields = (names) => names.length ? names.map((name) => `<code>${escapeHtml(name)}</code>`).join(' ') : '无';
   const globals = result.global_fields === null
     ? ''
     : `<label class="import-global"><input id="import-globals" type="checkbox"> 同时替换全局配置</label><div id="import-global-details" hidden><p>替换为：${fields(result.global_fields)}</p>${result.removed_global_fields.length ? `<p class="danger">将移除：${fields(result.removed_global_fields)}</p>` : ''}</div>`;
-  const livePicker = result.live_items.length ? `<div class="import-picker"><strong>直播源 · ${result.live_created} 组新增 · ${result.live_updated} 组覆盖</strong><div class="import-picker-actions"><span id="import-live-count" aria-live="polite"></span><button type="button" class="text-button" id="import-live-all">全选直播</button><button type="button" class="text-button" id="import-live-clear">取消全选</button></div><div id="import-live-items" class="import-items">${result.live_items.map((item) => `<label class="import-item"><input type="checkbox" data-live-index="${item.index}" checked><span><strong>${escapeHtml(liveText(item.name) || `直播组 ${item.index}`)}</strong><small>${escapeHtml(liveText(item.url) || '无独立清单地址')}${item.enabled ? '' : ' · 已停用'}</small></span><span class="${item.overwrite ? 'import-overwrite' : 'muted'}">${item.overwrite ? '覆盖' : '新增'}</span></label>`).join('')}</div></div>` : '';
-  const vodPicker = importItems.length ? '<div class="import-picker"><strong>影视源</strong><input id="import-search" type="search" placeholder="搜索源名称或标识" aria-label="搜索待导入的影视源"><div class="import-picker-actions"><span id="import-count" aria-live="polite"></span><button type="button" class="text-button" id="import-select-visible">全选当前结果</button><button type="button" class="text-button" id="import-clear">取消全选</button></div><div id="import-items" class="import-items"></div></div>' : '';
+  const livePicker = result.live_items.length ? `<div class="import-picker"><strong>直播源 · ${result.live_created} 组新增 · ${result.live_updated} 组覆盖</strong><div class="import-picker-actions"><span id="import-live-count" aria-live="polite"></span><button type="button" class="text-button" id="import-live-existing">勾选已加入</button><button type="button" class="text-button" id="import-live-new">勾选未加入</button><button type="button" class="text-button" id="import-live-all">全选直播</button><button type="button" class="text-button" id="import-live-clear">取消全选</button></div><div id="import-live-items" class="import-items">${result.live_items.map((item) => `<label class="import-item"><input type="checkbox" data-live-index="${item.index}"><span><strong>${escapeHtml(liveText(item.name) || `直播组 ${item.index}`)}</strong><small>${escapeHtml(liveText(item.url) || '无独立清单地址')}${item.enabled ? '' : ' · 已停用'}</small></span><span class="${item.overwrite ? 'import-overwrite' : 'muted'}">${item.overwrite ? '覆盖' : '新增'}</span></label>`).join('')}</div></div>` : '';
+  const vodPicker = importItems.length ? '<div class="import-picker"><strong>影视源</strong><input id="import-search" type="search" placeholder="搜索源名称或标识" aria-label="搜索待导入的影视源"><div class="import-picker-actions"><span id="import-count" aria-live="polite"></span><button type="button" class="text-button" id="import-select-existing">勾选已加入</button><button type="button" class="text-button" id="import-select-new">勾选未加入</button><button type="button" class="text-button" id="import-select-visible">全选当前结果</button><button type="button" class="text-button" id="import-clear">取消全选</button></div><div id="import-items" class="import-items"></div></div>' : '';
   const errors = [
     ...result.errors.map((error) => ({ ...error, label: '影视源' })),
     ...result.live_errors.map((error) => ({ ...error, label: '直播源' })),
@@ -692,14 +692,15 @@ onSubmit('import-form', async () => {
   element('import-result').hidden = false;
   element('import-result').innerHTML = `<strong>${result.format === 'tvbox' ? 'TVBox 单仓' : 'iBoxAPI 备份'} · 影视源 ${result.created} 个新增、${result.updated} 个覆盖</strong>${state.view === 'live' ? livePicker + vodPicker : vodPicker + livePicker}${!result.live_items.length && state.view === 'live' ? '<p class="muted">未找到可导入的直播源。</p>' : ''}${globals}${pluginNote}${result.relative_paths ? '<p class="danger">检测到相对路径。迁移到新地址前，请确认插件或资源路径仍可访问。</p>' : ''}<p class="muted">${escapeHtml(result.note)}</p>${errors.length ? `<details><summary>${errors.length} 个无效条目，不会导入</summary>${errors.slice(0, 30).map((error) => `<p class="danger">${error.label}第 ${error.index} 项：${escapeHtml(error.message)}</p>`).join('')}${errors.length > 30 ? '<p>仅显示前 30 项。</p>' : ''}</details>` : ''}`;
   element('import-globals')?.addEventListener('change', updateImportSelection);
-  function setAllLive(checked) {
-    importLiveSelected.clear();
+  function setAllLive(checked, match = () => true) {
+    importLiveSelected = new Set(checked ? result.live_items.filter(match).map((item) => item.index) : []);
     element('import-live-items').querySelectorAll('input').forEach((input) => {
-      input.checked = checked;
-      if (checked) importLiveSelected.add(Number(input.dataset.liveIndex));
+      input.checked = importLiveSelected.has(Number(input.dataset.liveIndex));
     });
     updateImportSelection();
   }
+  element('import-live-existing')?.addEventListener('click', () => setAllLive(true, (item) => item.overwrite));
+  element('import-live-new')?.addEventListener('click', () => setAllLive(true, (item) => !item.overwrite));
   element('import-live-all')?.addEventListener('click', () => setAllLive(true));
   element('import-live-clear')?.addEventListener('click', () => setAllLive(false));
   element('import-live-items')?.addEventListener('change', (event) => {
@@ -708,7 +709,13 @@ onSubmit('import-form', async () => {
     updateImportSelection();
   });
   if (!importItems.length) { updateImportSelection(); return; }
+  function setVodPreset(match) {
+    importSelected = new Set(importItems.filter(match).map((item) => item.index));
+    renderImportItems();
+  }
   element('import-search').addEventListener('input', renderImportItems);
+  element('import-select-existing').addEventListener('click', () => setVodPreset((item) => item.overwrite));
+  element('import-select-new').addEventListener('click', () => setVodPreset((item) => !item.overwrite));
   element('import-select-visible').addEventListener('click', () => {
     visibleImportItems().forEach((item) => importSelected.add(item.index)); renderImportItems();
   });

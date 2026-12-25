@@ -201,6 +201,26 @@ def test_publish_plugin_sources_without_global_config(admin, other_package):
     assert admin.get('/').json() == feed
 
 
+@pytest.mark.parametrize('is_backup', [False, True])
+def test_import_keeps_existing_source_name(admin, source_body, is_backup):
+    initial = {'sources': [source_body], 'tvbox': {}} if is_backup else {'sites': [source_body]}
+    assert admin.post('/api/import', json={'config': initial, 'apply': True}).is_success
+    changed = {**source_body, 'name': '上游改名', 'api': 'https://example.com/new'}
+    if is_backup:
+        changed['site'] = {**source_body, 'name': '上游改名', 'api': 'https://example.com/new'}
+        config = {'sources': [changed], 'tvbox': {}}
+    else:
+        config = {'sites': [changed]}
+    response = admin.post('/api/import', json={'config': config, 'apply': True})
+    assert response.is_success and response.json()['updated'] == 1
+    source = admin.get('/api/export').json()['sources'][0]
+    assert source['name'] == source_body['name'] and source['api'] == changed['api']
+    assert source['site']['name'] == source_body['name']
+    assert admin.post('/api/publication').is_success
+    feed = admin.get(admin.get('/api/publication').json()['path']).json()
+    assert feed['sites'][0]['name'] == source_body['name']
+
+
 def test_relative_packages_use_final_subscription_url(admin, monkeypatch):
     async def fetch(url):
         return (b'{"spider":"../main.jar;md5;abc","sites":[{"key":"one","name":"One","type":3,"api":"csp_One","jar":"./extra.jar;md5;def"}]}',

@@ -174,6 +174,15 @@ def edit_source_record(original, changes):
     return changes
 
 
+def preserve_source_name(source, name):
+    if not isinstance(name, str) or not name:
+        return source
+    source = {**source, "name": name}
+    if isinstance(source.get("site"), dict):
+        source["site"] = {**source["site"], "name": name}
+    return source
+
+
 def published_site(source):
     if "site" in source:
         return source["site"]

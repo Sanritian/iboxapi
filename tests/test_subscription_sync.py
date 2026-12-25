@@ -107,6 +107,21 @@ def test_sync_ignores_ambiguous_and_invalid_entries(admin, upstream, source_body
     assert diff['changes'] == []
 
 
+def test_sync_preserves_existing_name_when_upstream_renames(admin, upstream, source_body):
+    path, config, _ = upstream
+    tracked_import(admin, path, live=False)
+    config['sites'][0] = {**source_body, 'name': '上游改名', 'api': 'https://example.com/upstream'}
+    diff = preview(admin, path)
+    assert len(diff['changes']) == 1
+    change = diff['changes'][0]
+    assert {field['field'] for field in change['fields']} == {'name', 'api'}
+    assert apply(admin, path, diff, [change['id']]).is_success
+    draft = admin.get('/api/sources').json()['items'][0]
+    assert draft['name'] == source_body['name']
+    assert draft['api'] == 'https://example.com/upstream'
+    assert preview(admin, path)['changes'] == []
+
+
 def test_sync_disallows_merges_that_make_the_draft_invalid(admin, upstream, source_body):
     path, config, _ = upstream
     config['sites'][0] = {**source_body, 'type': 3, 'api': 'csp_Old'}
