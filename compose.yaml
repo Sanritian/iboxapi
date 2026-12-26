@@ -4,6 +4,7 @@ services:
     ports:
       - "${BIND_ADDRESS:-0.0.0.0}:${PORT:-8000}:8000"
     environment:
+      # 留空时首次打开后台页面初始化管理员；填写后不显示初始化表单
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
       COOKIE_SECURE: ${COOKIE_SECURE:-false}
       TVBOX_PUBLIC_PORT: ${TVBOX_PUBLIC_PORT:-}

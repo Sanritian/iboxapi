@@ -19,4 +19,5 @@ services:
       - key: COOKIE_SECURE
         value: 'true'
       - key: ADMIN_PASSWORD
+        # 可选：留空时首次打开后台页面初始化管理员
         sync: false

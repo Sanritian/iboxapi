@@ -1,4 +1,4 @@
-const state = { view: 'sources', page: 1, sourceTotal: 0, sources: [], selected: new Set(), publication: null, overview: null, importConfig: null, loadId: 0 };
+const state = { view: 'sources', page: 1, sourceTotal: 0, sources: [], selected: new Set(), publication: null, overview: null, importConfig: null, loadId: 0, legacyBootstrap: false };
 let importRevision = 0;
 let importItems = [];
 let importSelected = new Set();
@@ -70,20 +70,32 @@ function notify(message, failure = false) {
   toastTimer = setTimeout(() => { toast.hidden = true; }, 5500);
 }
 
-function showLogin() {
+function showAuth(setupRequired) {
   setSidebarOpen(false);
   document.querySelectorAll('dialog[open]').forEach((dialog) => dialog.close());
   element('workspace').hidden = true;
   element('login-screen').hidden = false;
+  element('login-form').hidden = setupRequired;
+  element('setup-form').hidden = !setupRequired;
+  element('login-hint').textContent = state.legacyBootstrap
+    ? '这是升级前的部署：请使用数据目录中的 bootstrap-password 登录，登录后在「账号设置」保存新凭据。'
+    : '登录后可在「账号设置」中修改管理员用户名和密码。';
+  (setupRequired ? element('setup-form') : element('login-form')).querySelector('input')?.focus();
+}
+
+function showLogin() {
+  showAuth(false);
 }
 
 async function api(path, options = {}) {
   const response = await fetch(path, { ...options, headers: { 'Content-Type': 'application/json', 'X-BoxAPI': '1', ...options.headers } });
   const payload = await response.json().catch(() => null);
   if (!response.ok) {
-    if (response.status === 401 && path !== '/auth/login') showLogin();
+    if (response.status === 401 && !['/auth/login', '/auth/setup', '/auth/status'].includes(path)) showLogin();
     const fields = payload?.fields?.map((entry) => `${entry.field}: ${entry.message}`).join('；');
-    throw new Error(fields || (typeof payload?.detail === 'string' ? payload.detail : `请求失败（HTTP ${response.status}），请重试`));
+    const error = new Error(fields || (typeof payload?.detail === 'string' ? payload.detail : `请求失败（HTTP ${response.status}），请重试`));
+    error.status = response.status;
+    throw error;
   }
   if (payload === null) throw new Error('服务器未返回有效数据，请重试');
   return payload;
@@ -560,7 +572,14 @@ function onSubmit(id, handler) {
     if (button.disabled) return;
     button.disabled = true;
     try { await handler(event.target); }
-    catch (error) { if (id === 'login-form') element('login-error').textContent = error.message; else notify(error.message || '操作失败，请重试', true); }
+    catch (error) {
+      if (id === 'login-form') element('login-error').textContent = error.message;
+      else if (id === 'setup-form') {
+        if (error.status === 409 && error.message.includes('已初始化')) { showLogin(); element('login-error').textContent = error.message; }
+        else element('setup-error').textContent = error.message;
+      }
+      else notify(error.message || '操作失败，请重试', true);
+    }
     finally { button.disabled = false; }
   });
 }
@@ -569,6 +588,20 @@ onSubmit('login-form', async (form) => {
   element('login-error').textContent = '';
   await post('/auth/login', { username: form.elements.username.value, password: form.elements.password.value });
   form.elements.password.value = ''; element('login-screen').hidden = true; element('workspace').hidden = false;
+  await switchView('sources');
+});
+
+onSubmit('setup-form', async (form) => {
+  element('setup-error').textContent = '';
+  const username = form.elements.username.value.trim();
+  const password = form.elements.password.value;
+  const confirmPassword = form.elements.confirm_password.value;
+  if (password.length < 12) throw new Error('管理员密码至少需要 12 个字符');
+  if (password !== confirmPassword) throw new Error('两次输入的密码不一致');
+  await post('/auth/setup', { username, password, confirm_password: confirmPassword });
+  form.elements.password.value = form.elements.confirm_password.value = '';
+  state.legacyBootstrap = false;
+  element('login-screen').hidden = true; element('workspace').hidden = false;
   await switchView('sources');
 });
 
@@ -959,6 +992,15 @@ element('feed-url').addEventListener('blur', (event) => { event.target.type = 'p
 document.querySelectorAll('dialog').forEach((dialog) => dialog.addEventListener('close', () => { if (dialog.contains(element('toast'))) document.body.append(element('toast')); }));
 
 (async () => {
-  try { await api('/api/session'); element('workspace').hidden = false; await switchView('sources'); }
-  catch (error) { showLogin(); if (error.message !== '请先登录') element('login-error').textContent = error.message; }
+  try {
+    const status = await api('/auth/status');
+    state.legacyBootstrap = Boolean(status.legacy_bootstrap);
+    if (status.setup_required) { showAuth(true); return; }
+    await api('/api/session');
+    element('login-screen').hidden = true; element('workspace').hidden = false; await switchView('sources');
+  }
+  catch (error) {
+    showLogin();
+    if (error.status !== 401) element('login-error').textContent = error.message;
+  }
 })();

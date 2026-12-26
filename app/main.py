@@ -18,7 +18,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
 
 from app.adapters import ADAPTERS
-from app.models import AccountInput, BatchDeleteInput, BatchInput, ImportInput, LiveSourceInput, LiveSourceUpdate, LoginInput, SourceInput, SubscriptionInput, SubscriptionLinkInput, ToggleInput
+from app.models import AccountInput, BatchDeleteInput, BatchInput, ImportInput, LiveSourceInput, LiveSourceUpdate, LoginInput, SetupInput, SourceInput, SubscriptionInput, SubscriptionLinkInput, ToggleInput
 from app.network import detection_error
 from app import subscription_sync as sync
 from app.models import SubscriptionSyncInput
@@ -47,26 +47,33 @@ def create_app(data_dir: str | None = None, admin_password: str | None = None):
     async def lifespan(application):
         directory.mkdir(parents=True, exist_ok=True, mode=0o700)
         application.state.store = Store(str(directory / "boxapi.sqlite3"))
+        application.state.credentials = None
+        application.state.setup_required = False
+        application.state.legacy_bootstrap = False
         saved = application.state.store.setting("admin_credentials")
+        configured_password = admin_password or os.environ.get("ADMIN_PASSWORD")
+        legacy_password_file = directory / "bootstrap-password"
         if saved:
             username, salt_hex, hash_hex = json.loads(saved)
             application.state.credentials = (username, bytes.fromhex(salt_hex), bytes.fromhex(hash_hex))
-        else:
-            password = admin_password or os.environ.get("ADMIN_PASSWORD")
-            if not password:
-                password_file = directory / "bootstrap-password"
-                if not password_file.exists():
-                    descriptor = os.open(password_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-                    with os.fdopen(descriptor, "w") as output:
-                        output.write(secrets.token_urlsafe(24))
-                password = password_file.read_text().strip()
+        elif configured_password:
+            if len(configured_password) < 12:
+                raise RuntimeError("管理员密码至少需要 12 个字符")
+            salt = secrets.token_bytes(16)
+            application.state.credentials = ("admin", salt, password_hash(configured_password, salt))
+        elif legacy_password_file.exists():
+            password = legacy_password_file.read_text().strip()
             if len(password) < 12:
                 raise RuntimeError("管理员密码至少需要 12 个字符")
             salt = secrets.token_bytes(16)
             application.state.credentials = ("admin", salt, password_hash(password, salt))
+            application.state.legacy_bootstrap = True
+        else:
+            application.state.setup_required = True
         with application.state.store.connect() as connection:
             connection.execute("DELETE FROM sessions")
         application.state.attempts = OrderedDict()
+        application.state.setup_lock = asyncio.Lock()
         application.state.login_slots = asyncio.Semaphore(2)
         application.state.check_slots = asyncio.Semaphore(4)
         application.state.subscription_wake = asyncio.Event()
@@ -151,9 +158,50 @@ def create_app(data_dir: str | None = None, admin_password: str | None = None):
         history.append(now)
         return history
 
+    def start_session(response, database):
+        token = secrets.token_urlsafe(32)
+        with database.connect() as connection:
+            connection.execute("DELETE FROM sessions WHERE expires <= ?", (time.time(),))
+            connection.execute("INSERT INTO sessions VALUES (?, ?)", (hashlib.sha256(token.encode()).hexdigest(), time.time() + 43200))
+        response.set_cookie("boxapi_session", token, httponly=True, secure=secure_cookie, samesite="strict", max_age=43200)
+
+    @application.get("/auth/status")
+    def auth_status(request: Request):
+        state = request.app.state
+        return {"setup_required": state.setup_required, "legacy_bootstrap": state.legacy_bootstrap}
+
+    @application.post("/auth/setup")
+    async def setup_admin(body: SetupInput, request: Request, response: Response):
+        state = request.app.state
+        if not state.setup_required or state.credentials is not None:
+            raise HTTPException(409, "管理员账号已初始化，请登录")
+        if body.password != body.confirm_password:
+            raise HTTPException(400, "两次输入的密码不一致")
+        history = track_auth_attempt(request)
+        async with state.setup_lock:
+            if not state.setup_required or state.credentials is not None:
+                raise HTTPException(409, "管理员账号已初始化，请登录")
+            salt = secrets.token_bytes(16)
+            async with state.login_slots:
+                derived = await asyncio.to_thread(password_hash, body.password, salt)
+            database = store(request)
+            serialized = json.dumps([body.username, salt.hex(), derived.hex()])
+            with database.connect() as connection:
+                cursor = connection.execute("UPDATE settings SET value=? WHERE key='admin_credentials' AND value=''", (serialized,))
+                if cursor.rowcount != 1:
+                    raise HTTPException(409, "管理员账号已初始化，请登录")
+                database.event(connection, "初始化管理员", f"管理员账号 {body.username} 已创建")
+            state.credentials = (body.username, salt, derived)
+            state.setup_required = False
+            history.clear()
+            start_session(response, database)
+        return {"ok": True}
+
     @application.post("/auth/login")
     async def login(body: LoginInput, request: Request, response: Response):
         state = request.app.state
+        if state.setup_required or state.credentials is None:
+            raise HTTPException(409, "请先初始化管理员账号")
         history = track_auth_attempt(request)
         credentials = state.credentials
         username, salt, expected = credentials
@@ -163,12 +211,7 @@ def create_app(data_dir: str | None = None, admin_password: str | None = None):
         if not matches or username != body.username or credentials is not state.credentials:
             raise HTTPException(401, "账号或密码不正确")
         history.clear()
-        token = secrets.token_urlsafe(32)
-        database = store(request)
-        with database.connect() as connection:
-            connection.execute("DELETE FROM sessions WHERE expires <= ?", (time.time(),))
-            connection.execute("INSERT INTO sessions VALUES (?, ?)", (hashlib.sha256(token.encode()).hexdigest(), time.time() + 43200))
-        response.set_cookie("boxapi_session", token, httponly=True, secure=secure_cookie, samesite="strict", max_age=43200)
+        start_session(response, store(request))
         return {"ok": True}
 
     @api.get("/session")
