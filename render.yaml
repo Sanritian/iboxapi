@@ -19,5 +19,5 @@ services:
       - key: COOKIE_SECURE
         value: 'true'
       - key: ADMIN_PASSWORD
-        # 可选：留空时首次打开后台页面初始化管理员
+        # 公网部署建议设置（至少 12 个字符）；留空且无已保存凭据、无旧 bootstrap-password 且为空库时才开放页面初始化
         sync: false

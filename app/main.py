@@ -36,12 +36,28 @@ def password_hash(password, salt):
     return hashlib.scrypt(password.encode(), salt=salt, n=16384, r=8, p=1)
 
 
+def has_business_data(store):
+    with store.connect() as connection:
+        for table in ("sources", "live_sources", "subscription_links", "subscription_sync", "subscription_import_previews", "subscription_sources", "publications", "tv_apps", "events"):
+            if connection.execute(f"SELECT 1 FROM {table} LIMIT 1").fetchone():
+                return True
+    return False
+
+
+def write_bootstrap_password(path, password):
+    descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(descriptor, "w") as handle:
+        handle.write(password + "\n")
+    os.chmod(path, 0o600)
+
+
 def create_app(data_dir: str | None = None, admin_password: str | None = None):
     directory = Path(data_dir or os.environ.get("DATA_DIR", "data"))
     public_port = os.environ.get("TVBOX_PUBLIC_PORT", "").strip()
     if public_port and (not re.fullmatch(r"[0-9]{1,5}", public_port) or not 1 <= int(public_port) <= 65535):
         raise ValueError("TVBOX_PUBLIC_PORT must be empty or a port from 1 to 65535")
     secure_cookie = os.environ.get("COOKIE_SECURE", "false").lower() == "true"
+    legacy_password_file = directory / "bootstrap-password"
 
     @asynccontextmanager
     async def lifespan(application):
@@ -52,7 +68,6 @@ def create_app(data_dir: str | None = None, admin_password: str | None = None):
         application.state.legacy_bootstrap = False
         saved = application.state.store.setting("admin_credentials")
         configured_password = admin_password or os.environ.get("ADMIN_PASSWORD")
-        legacy_password_file = directory / "bootstrap-password"
         if saved:
             username, salt_hex, hash_hex = json.loads(saved)
             application.state.credentials = (username, bytes.fromhex(salt_hex), bytes.fromhex(hash_hex))
@@ -65,6 +80,12 @@ def create_app(data_dir: str | None = None, admin_password: str | None = None):
             password = legacy_password_file.read_text().strip()
             if len(password) < 12:
                 raise RuntimeError("管理员密码至少需要 12 个字符")
+            salt = secrets.token_bytes(16)
+            application.state.credentials = ("admin", salt, password_hash(password, salt))
+            application.state.legacy_bootstrap = True
+        elif has_business_data(application.state.store):
+            password = secrets.token_urlsafe(24)
+            write_bootstrap_password(legacy_password_file, password)
             salt = secrets.token_bytes(16)
             application.state.credentials = ("admin", salt, password_hash(password, salt))
             application.state.legacy_bootstrap = True
@@ -247,6 +268,9 @@ def create_app(data_dir: str | None = None, admin_password: str | None = None):
             connection.execute("DELETE FROM sessions")
             database.event(connection, "修改管理员凭据", "旧登录会话已失效")
         state.credentials = (body.username, salt, expected)
+        state.legacy_bootstrap = False
+        with suppress(OSError):
+            legacy_password_file.unlink(missing_ok=True)
         response.delete_cookie("boxapi_session", secure=secure_cookie, httponly=True, samesite="strict")
         return {"changed": True}
 

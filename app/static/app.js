@@ -80,7 +80,7 @@ function showAuth(setupRequired) {
   element('login-hint').textContent = state.legacyBootstrap
     ? '这是升级前的部署：请使用数据目录中的 bootstrap-password 登录，登录后在「账号设置」保存新凭据。'
     : '登录后可在「账号设置」中修改管理员用户名和密码。';
-  (setupRequired ? element('setup-form') : element('login-form')).querySelector('input')?.focus();
+  (setupRequired ? element('setup-form') : element('login-form')).querySelector('input[name="password"]')?.focus();
 }
 
 function showLogin() {
@@ -613,6 +613,7 @@ onSubmit('account-form', async (form) => {
   element('login-form').elements.username.value = username.value.trim();
   current_password.value = password.value = confirm_password.value = '';
   if (!result.changed) { element('account-dialog').close(); notify('账号设置未变更'); return; }
+  state.legacyBootstrap = false;
   showLogin();
   notify('账号设置已保存，请重新登录');
   element('login-form').elements.password.focus();

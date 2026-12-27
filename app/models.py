@@ -104,7 +104,7 @@ class LoginInput(StrictModel):
 class SetupInput(StrictModel):
     username: str = Field(default="admin", min_length=1, max_length=64, pattern=r"^[^\s\x00-\x1f\x7f]+$")
     password: str = Field(min_length=12, max_length=1024)
-    confirm_password: str = Field(min_length=1, max_length=1024)
+    confirm_password: str = Field(min_length=12, max_length=1024)
 
 
 class AccountInput(LoginInput):
